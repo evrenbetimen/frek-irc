@@ -201,6 +201,30 @@ jobs:
       - name: Build
         run: flutter build linux --debug
 
+      # The tarball and the .deb are only produced by release.yml, so a broken
+      # control file used to reach a tag unnoticed. Package them on every pull
+      # request and make dpkg read them back: dpkg-deb --info parses the control
+      # metadata, --contents proves the binary is in the archive, and the tarball
+      # is checked for the same reason.
+      - name: Package and verify the Linux artefacts
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-pkg"
+          tool/package_linux.sh "0.0.0-ci" "$OUT" build/linux/x64/debug/bundle
+          DEB="$OUT/Frek-IRC-0.0.0-ci-linux-x64.deb"
+          TAR="$OUT/Frek-IRC-0.0.0-ci-linux-x64.tar.gz"
+          # Parsing the control metadata is the check that would have caught the
+          # failed v0.6.0 release: --info rejects a malformed field name.
+          dpkg-deb --info "$DEB"
+          # Listing to a file before grepping is deliberate: `dpkg-deb --contents |
+          # grep -q` makes grep exit at the first match, and under `set -o
+          # pipefail` the writer's SIGPIPE turns a passing check into exit 2.
+          dpkg-deb --contents "$DEB" > "$OUT/deb-contents.txt"
+          tar -tzf "$TAR" > "$OUT/tarball-contents.txt"
+          grep -E '\./opt/frek-irc/frek_irc$|\./usr/bin/frek-irc ->|\./usr/share/applications/frek-irc\.desktop$' \
+            "$OUT/deb-contents.txt"
+          grep -E '^\./frek_irc$' "$OUT/tarball-contents.txt"
+
       - name: Upload the bundle
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/upload-artifact@v5
