@@ -33,7 +33,7 @@ class UnreadLine {
 class ArchiveDatabase extends GeneratedDatabase {
   ArchiveDatabase(super.executor);
 
-  static const int _schema = 1;
+  static const int _schema = 2;
 
   @override
   int get schemaVersion => _schema;
@@ -100,6 +100,7 @@ class ArchiveDatabase extends GeneratedDatabase {
     ''',
     'CREATE INDEX messages_target_time ON messages(network_id, target_key, time)',
     'CREATE INDEX messages_time ON messages(time)',
+    'CREATE INDEX messages_reply ON messages(network_id, reply_to)',
     '''
     CREATE VIRTUAL TABLE messages_fts USING fts5(
       text,
@@ -283,6 +284,63 @@ class ArchiveDatabase extends GeneratedDatabase {
       variables: [Variable.withInt(limit)],
     ).get();
     return rows.map(_messageFromRow).toList();
+  }
+
+  /// One message by its IRCv3 msgid, if the archive has it.
+  Future<ChatMessage?> messageByMsgId({
+    required String networkId,
+    required String msgId,
+  }) async {
+    if (msgId.isEmpty) return null;
+    final rows = await customSelect(
+      '''
+      SELECT id, network_id, target, nick, text, kind, event, time, msg_id, reply_to,
+             account, is_history, is_self, tags
+      FROM messages WHERE network_id = ? AND msg_id = ? ORDER BY time LIMIT 1
+      ''',
+      variables: [Variable.withString(networkId), Variable.withString(msgId)],
+    ).get();
+    return rows.isEmpty ? null : _messageFromRow(rows.first);
+  }
+
+  /// Everything that replies to [msgId], including replies to those replies.
+  Future<List<ChatMessage>> threadReplies({
+    required String networkId,
+    required String msgId,
+    int limit = 400,
+  }) async {
+    if (msgId.isEmpty) return const <ChatMessage>[];
+    final collected = <ChatMessage>[];
+    final seen = <String>{msgId};
+    var frontier = <String>[msgId];
+    while (frontier.isNotEmpty && collected.length < limit) {
+      final rows = await customSelect(
+        '''
+        SELECT id, network_id, target, nick, text, kind, event, time, msg_id, reply_to,
+               account, is_history, is_self, tags
+        FROM messages
+        WHERE network_id = ? AND reply_to IN (${List<String>.filled(frontier.length, '?').join(', ')})
+        ORDER BY time
+        LIMIT ?
+        ''',
+        variables: [
+          Variable.withString(networkId),
+          ...frontier.map(Variable.withString),
+          Variable.withInt(limit - collected.length),
+        ],
+      ).get();
+      frontier = <String>[];
+      for (final row in rows) {
+        final message = _messageFromRow(row);
+        final id = message.msgId;
+        if (id == null || seen.add(id)) {
+          collected.add(message);
+          if (id != null) frontier.add(id);
+        }
+      }
+    }
+    collected.sort((a, b) => a.time.compareTo(b.time));
+    return collected;
   }
 
   Future<int> messageCount({required String networkId, required String targetKey}) async {

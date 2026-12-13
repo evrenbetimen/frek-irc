@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:frek_irc/data/models.dart';
 import 'package:frek_irc/irc/events.dart';
+import 'package:frek_irc/app_info.dart';
 import 'package:frek_irc/state/app_controller.dart';
+import 'package:frek_irc/ui/about_dialog.dart';
 import 'package:frek_irc/ui/network_editor.dart';
 import 'package:frek_irc/ui/preferences_page.dart';
 import 'package:frek_irc/ui/scripts_page.dart';
@@ -610,6 +612,11 @@ class _SidebarFooter extends ConsumerWidget {
             icon: Icons.tune_rounded,
             tooltip: 'Preferences (⌘,)',
             onTap: () => showPreferencesDialog(context, ref),
+          ),
+          _HeaderAction(
+            icon: Icons.info_outline_rounded,
+            tooltip: 'About ${AppInfo.name} ${AppInfo.version}',
+            onTap: () => showFrekAbout(context),
           ),
         ],
       ),

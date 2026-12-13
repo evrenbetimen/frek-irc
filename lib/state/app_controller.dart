@@ -134,6 +134,10 @@ class AppController extends Notifier<AppSnapshot> {
   final Map<String, Future<LinkPreview?>> _linkInflight = <String, Future<LinkPreview?>>{};
   final Map<String, LinkPreview?> _linkCache = <String, LinkPreview?>{};
   AppSettings _settings = const AppSettings();
+  ReplyDraft? _replyDraft;
+  ThreadView? _thread;
+  String? _focusedMessageId;
+  Timer? _focusClearTimer;
   MediaCache? _mediaCache;
   Uploader? _uploader;
   int _dccBadge = 0;
@@ -162,6 +166,128 @@ class AppController extends Notifier<AppSnapshot> {
     ref.onDispose(_shutdown);
     Future<void>.microtask(_bootstrap);
     return const AppSnapshot();
+  }
+
+  ReplyDraft? get replyDraft => _replyDraft;
+
+  ThreadView? get thread => _thread;
+
+  /// Looks a message up in the in-memory window of its target.
+  ChatMessage? messageByMsgId(String networkId, String targetName, String msgId) {
+    if (msgId.isEmpty) return null;
+    final target = _networks[networkId]?.targets[targetName.toLowerCase()];
+    if (target == null) return null;
+    for (final message in target.messages.reversed) {
+      if (message.msgId == msgId) return message;
+    }
+    return null;
+  }
+
+  void startReply(ChatMessage message) {
+    if (message.msgId == null || message.msgId!.isEmpty) {
+      _logServer(_networks[message.networkId]!, 'reply',
+          'this message has no msgid, so it cannot be referenced');
+      _publish();
+      return;
+    }
+    _replyDraft = ReplyDraft(
+      networkId: message.networkId,
+      target: message.target,
+      msgId: message.msgId!,
+      nick: message.nick,
+      text: message.text,
+    );
+    _publish();
+  }
+
+  void cancelReply() {
+    if (_replyDraft == null) return;
+    _replyDraft = null;
+    _publish();
+  }
+
+  Future<void> openThread(ChatMessage root) async {
+    final networkId = root.networkId;
+    _thread = ThreadView(
+      networkId: networkId,
+      target: root.target,
+      root: root,
+      replies: _knownReplies(root),
+      loading: true,
+    );
+    _publish();
+    final fetchId = root.msgId;
+    List<ChatMessage> replies = const <ChatMessage>[];
+    if (fetchId != null && fetchId.isNotEmpty) {
+      replies = await _db.threadReplies(networkId: networkId, msgId: fetchId);
+    }
+    if (!ref.mounted) return;
+    final current = _thread;
+    if (current == null || current.root != root) return;
+    final merged = <String, ChatMessage>{};
+    for (final message in [..._knownReplies(root), ...replies]) {
+      merged['${message.msgId ?? message.time.microsecondsSinceEpoch}'] = message;
+    }
+    final ordered = merged.values.toList()..sort((a, b) => a.time.compareTo(b.time));
+    _thread = ThreadView(
+      networkId: current.networkId,
+      target: current.target,
+      root: root,
+      replies: ordered,
+      available: true,
+    );
+    _publish();
+  }
+
+  List<ChatMessage> _knownReplies(ChatMessage root) {
+    final msgId = root.msgId;
+    if (msgId == null) return const <ChatMessage>[];
+    final target = _networks[root.networkId]?.targets[root.target.toLowerCase()];
+    if (target == null) return const <ChatMessage>[];
+    final byId = <String, ChatMessage>{};
+    for (final message in target.messages) {
+      final id = message.msgId;
+      if (id != null) byId[id] = message;
+    }
+    final out = <ChatMessage>[];
+    final seen = <String>{msgId};
+    var frontier = <String>[msgId];
+    while (frontier.isNotEmpty) {
+      final next = <String>[];
+      for (final message in target.messages) {
+        final replyTo = message.replyTo;
+        if (replyTo == null || !frontier.contains(replyTo)) continue;
+        final id = message.msgId;
+        if (id != null && !seen.add(id)) continue;
+        out.add(message);
+        if (id != null) next.add(id);
+      }
+      frontier = next;
+    }
+    out.sort((a, b) => a.time.compareTo(b.time));
+    return out;
+  }
+
+  void closeThread() {
+    if (_thread == null) return;
+    _thread = null;
+    _publish();
+  }
+
+  void requestJump(String msgId) {
+    _focusedMessageId = msgId;
+    _focusClearTimer?.cancel();
+    _focusClearTimer = Timer(const Duration(milliseconds: 1600), () {
+      _focusedMessageId = null;
+      _publish();
+    });
+    _publish();
+  }
+
+  void consumeJump() {
+    if (_focusedMessageId == null) return;
+    _focusedMessageId = null;
+    _publish();
   }
 
   /// The mSL script layer, shared by the Scripts page and every network.
@@ -408,12 +534,6 @@ class AppController extends Notifier<AppSnapshot> {
     final networks = await _db.loadNetworks();
     final channels = await _db.loadChannels();
 
-    if (networks.isEmpty) {
-      final seeded = await _seedDefaults();
-      networks.addAll(seeded.networks);
-      channels.addAll(seeded.channels);
-    }
-
     for (final record in networks) {
       final runtime = NetworkRuntime(
         record: record,
@@ -475,28 +595,28 @@ class AppController extends Notifier<AppSnapshot> {
     }
   }
 
-  Future<({List<NetworkRecord> networks, List<ChannelRecord> channels})> _seedDefaults() async {
-    final now = DateTime.now().microsecondsSinceEpoch;
-    final network = NetworkRecord(
-      id: 'net-libera-$now',
-      name: 'Libera.Chat',
-      host: 'irc.libera.chat',
-      port: 6697,
-      nick: 'frek_guest',
-      altNick: 'frek_guest_',
-      realName: 'Frek IRC user',
-      autoConnect: true,
-    );
-    await _db.saveNetwork(network);
-    final channels = <ChannelRecord>[
-      ChannelRecord(id: 'chan-frek-$now', networkId: network.id, name: '#frek-irc', sortOrder: 0),
-      ChannelRecord(id: 'chan-flutter-$now', networkId: network.id, name: '#flutter', sortOrder: 1),
-    ];
-    for (final channel in channels) {
-      await _db.saveChannel(channel);
-    }
-    await _db.setSetting('seeded', '1');
-    return (networks: [network], channels: channels);
+  /// The welcome screen's one-click path: Libera.Chat over TLS with #frek-irc,
+  /// auto-connect and auto-join so the next launch just works.
+  Future<void> startOnLibera() async {
+    final existing = _networks.values
+        .where((runtime) => runtime.record.host == 'irc.libera.chat')
+        .firstOrNull;
+    final record = existing?.record ??
+        await addNetwork(
+          name: 'Libera.Chat',
+          host: 'irc.libera.chat',
+          port: 6697,
+          tls: true,
+          allowInvalidCertificate: false,
+          nick: 'frek_guest',
+          altNick: 'frek_guest_',
+          realName: 'Frek IRC user',
+          autoConnect: true,
+          connectNow: true,
+        );
+    await addChannel(record.id, '#frek-irc');
+    await select(record.id, '#frek-irc');
+    if (existing != null) await connectNetwork(record.id);
   }
 
   // ---------------------------------------------------------------------------
@@ -520,6 +640,9 @@ class AppController extends Notifier<AppSnapshot> {
       recentActivity: _recentActivity,
       transfers: _transferViews(),
       settings: _settings,
+      replyDraft: _replyDraft,
+      thread: _thread,
+      focusedMessageId: _focusedMessageId,
     );
   }
 
@@ -1041,7 +1164,22 @@ class AppController extends Notifier<AppSnapshot> {
     } else if (target.isChannel && !target.joined) {
       client?.join(target.name);
     }
-    client?.privmsg(target.name, text);
+
+    final draft = _replyDraft;
+    final replying = draft != null &&
+        draft.networkId == runtime.id &&
+        draft.target.toLowerCase() == target.key;
+    _replyDraft = null;
+    String outgoing = text;
+    String? replyTo;
+    if (replying) {
+      if (client != null && client.hasCapability('draft/reply')) {
+        replyTo = draft.msgId;
+      } else {
+        outgoing = draft.quote(text);
+      }
+    }
+    client?.privmsg(target.name, outgoing, replyTo: replyTo);
     if (client == null || !client.hasCapability('echo-message')) {
       _ingest(
         runtime,
@@ -1050,10 +1188,52 @@ class AppController extends Notifier<AppSnapshot> {
           networkId: runtime.id,
           target: target.name,
           nick: runtime.currentNick.isEmpty ? runtime.record.nick : runtime.currentNick,
-          text: text,
+          text: outgoing,
           time: DateTime.now().toUtc(),
+          replyTo: replyTo,
           isSelf: true,
         ),
+      );
+    }
+    _publish();
+  }
+
+  /// Sends a reply into the open thread pane.
+  Future<void> sendThreadReply(String text) async {
+    final thread = _thread;
+    if (thread == null) return;
+    final body = text.trim();
+    if (body.isEmpty) return;
+    final runtime = _networks[thread.networkId];
+    if (runtime == null) return;
+    final client = runtime.client;
+    final rootId = thread.root.msgId;
+    String outgoing = body;
+    String? replyTo;
+    if (rootId != null && rootId.isNotEmpty && client != null &&
+        client.hasCapability('draft/reply')) {
+      replyTo = rootId;
+    } else {
+      outgoing = '> ${thread.root.nick}: '
+          '${thread.root.text.replaceAll(RegExp(r'\s+'), ' ').trim()}\n$body';
+    }
+    client?.privmsg(thread.root.target, outgoing, replyTo: replyTo);
+    final message = ChatMessage(
+      networkId: runtime.id,
+      target: thread.root.target,
+      nick: runtime.currentNick.isEmpty ? runtime.record.nick : runtime.currentNick,
+      text: outgoing,
+      time: DateTime.now().toUtc(),
+      replyTo: replyTo,
+      isSelf: true,
+    );
+    if (client == null || !client.hasCapability('echo-message')) {
+      _ingest(runtime, thread.root.target, message);
+      _thread = ThreadView(
+        networkId: thread.networkId,
+        target: thread.target,
+        root: thread.root,
+        replies: [...thread.replies, message],
       );
     }
     _publish();
