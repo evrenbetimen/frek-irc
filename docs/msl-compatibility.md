@@ -149,13 +149,15 @@ the sidebar and rendered in the main pane when selected.
 ## Dialogs
 
 A `dialog` block becomes a real panel: the layout is read from the block's own
-geometry (dbu treated as pixels, scaled down when the window is narrow), and the
-feet buttons in `ok`/`cancel`/`close` styles are drawn as the action row.
+geometry, with one dialog base unit drawn as 0.75 logical pixels
+(`kMslDialogUnit`) so a table tuned on mIRC keeps mIRC-like proportions. Geometry
+and the in-dialog type scale together, and a panel grows when a label needs more
+room than the block declared, so text is never clipped to an initialism.
 
 - [x] Parsed controls: `text`, `edit`, `editbox`/`multiedit`, `button`, `check`,
       `radio`, `list`, `combo`, `box`, `tab`, `icon`, `link`, `progress`,
       `scroll` (rendered empty)
-- [x] `title`, `size`, `option dbu|pixels` (accepted; coordinates are pixels)
+- [x] `title`, `size`, `option dbu|pixels` (both accepted; coordinates are dbu)
 - [x] `/dialog -l` loads a table from the loaded scripts, `-m` shows it,
       `-d` marks it modal, `-t` retitles, `-c` closes
 - [x] `did` switches `-a -b -c -d -e -i -k -n -r -s -t -x -z`

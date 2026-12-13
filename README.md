@@ -163,9 +163,11 @@ handshake details and what could only be verified by hand.
   never pin the app.
 - **Sockets**: `/sockopen -e`, `/sockwrite [-n]`, `/sockread`, `/sockclose`,
   `/socklisten`, `/sockaccept` with `on SOCKOPEN|SOCKREAD|SOCKWRITE|SOCKCLOSE|SOCKLISTEN`.
-  Off by default behind *Preferences › Scripts*, asked once per script per
-  session, with a live list of open sockets and a kill switch. TCP only, and
-  listeners bind loopback.
+  **Off by default**: the first socket a script opens stops on a prompt naming
+  the script, and Preferences › Scripts has the master switch, the live list of
+  open sockets, a kill switch per socket, and *Ask every script again*. Answers
+  last for the session only, and nothing opens until you allow that script. TCP
+  only, and listeners bind loopback.
 - **ONTAB**: `on TABCOMPLETE` can replace the composer's completion list; the
   built-in list is channel members plus the channels you are on.
 

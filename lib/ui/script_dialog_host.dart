@@ -36,6 +36,21 @@ class ScriptSurfaceLayer extends ConsumerWidget {
   }
 }
 
+/// One mSL dialog unit (dbu) in logical pixels.
+///
+/// mIRC lays dialogs out in dialog base units derived from the dialog font
+/// (~1.3 px per dbu on a 96 dpi display). Frek draws slightly tighter so a table
+/// tuned on mIRC keeps mIRC-like proportions on a Retina screen. Geometry *and*
+/// the in-dialog type scale by this one constant, which is what stops labels
+/// from colliding with their neighbours; changing it rescales every dialog.
+const double kMslDialogUnit = 0.75;
+
+/// Narrowest a control may be drawn, whatever the table says.
+const double _minControlWidth = 24;
+
+/// A dialog control's font size in logical pixels.
+double _mslFont(double base) => base * kMslDialogUnit;
+
 class _Barrier extends StatelessWidget {
   const _Barrier({this.onTap});
 
@@ -61,9 +76,14 @@ class _ScriptDialogCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(appControllerProvider.notifier);
     final layout = dialog.layout;
-    final scale = _scaleFor(context, layout.width);
-    final contentWidth = layout.width.clamp(200, 640).toDouble();
-    final contentHeight = layout.height.clamp(90, 520).toDouble();
+    final declaredWidth = layout.width * kMslDialogUnit;
+    // A table can declare a box narrower than its own labels; the panel grows to
+    // fit them rather than clipping the text.
+    final contentWidth = (declaredWidth > _neededWidth(layout) ? declaredWidth : _neededWidth(layout))
+        .clamp(120, 640)
+        .toDouble();
+    final scale = _scaleFor(context, contentWidth);
+    final contentHeight = (layout.height * kMslDialogUnit).clamp(60, 520).toDouble();
 
     return Stack(
       children: [
@@ -122,20 +142,22 @@ class _ScriptDialogCard extends ConsumerWidget {
                       width: contentWidth,
                       height: contentHeight,
                       child: LayoutBuilder(builder: (context, constraints) {
-                        final factor = scale * constraints.maxWidth / contentWidth;
+                        final factor = kMslDialogUnit * scale;
                         return Stack(
-                        children: [
-                          for (final control in layout.controls)
-                            Positioned(
-                              left: control.x * factor,
-                              top: control.y * factor,
-                              width: (control.w * factor).clamp(24.0, constraints.maxWidth),
-                              // Every control keeps the block's own height: a
-                              // list needs a bounded viewport, and a label that
-                              // wraps is the script's layout problem, not ours.
-                              height: (control.h * factor).clamp(14.0, constraints.maxHeight),
-                              child: _control(context, ref, control, layout, factor),
-                            ),
+                          children: [
+                            for (final control in layout.controls)
+                              Positioned(
+                                left: control.x * factor,
+                                top: control.y * factor,
+                                // Buttons and labels grow past their declared
+                                // box when the text needs it, so a table tuned
+                                // for mIRC never draws "Can" for "Cancel".
+                                width: _widthFor(control, factor, constraints.maxWidth),
+                                // Lists need a bounded viewport; everything else
+                                // keeps the block's own height.
+                                height: (control.h * factor).clamp(14.0, constraints.maxHeight),
+                                child: _control(context, ref, control, layout, factor),
+                              ),
                           ],
                         );
                       }),
@@ -170,10 +192,71 @@ class _ScriptDialogCard extends ConsumerWidget {
     );
   }
 
-  static double _scaleFor(BuildContext context, int width) {
+  /// The width the table needs so that no label or button is truncated.
+  static double _neededWidth(MslDialogLayout layout) {
+    var needed = 0.0;
+    for (final control in layout.controls) {
+      final grows = control.kind == MslControlKind.button ||
+          control.kind == MslControlKind.check ||
+          control.kind == MslControlKind.radio ||
+          control.kind == MslControlKind.text ||
+          control.kind == MslControlKind.link;
+      if (!grows || control.text.isEmpty) continue;
+      final end = control.x * kMslDialogUnit + _measureLabel(control) + _labelGutter(control);
+      if (end > needed) needed = end;
+    }
+    return needed;
+  }
+
+  static double _scaleFor(BuildContext context, double width) {
     final available = MediaQuery.of(context).size.width - 80;
     if (width <= available || width <= 0) return 1;
     return (available / width).clamp(0.55, 1.0);
+  }
+
+  /// The drawn width of a control: its declared box, or the width its own label
+  /// needs, whichever is larger.
+  static double _widthFor(MslDialogControl control, double factor, double available) {
+    final declared = control.w * factor;
+    final grows = control.kind == MslControlKind.button ||
+        control.kind == MslControlKind.check ||
+        control.kind == MslControlKind.radio ||
+        control.kind == MslControlKind.text ||
+        control.kind == MslControlKind.link;
+    if (!grows || control.text.isEmpty) {
+      return declared.clamp(_minControlWidth, available);
+    }
+    final natural = _measureLabel(control) + _labelGutter(control);
+    return (declared > natural ? declared : natural).clamp(_minControlWidth, available);
+  }
+
+  /// Chrome a control spends around its label: button padding, the check/radio
+  /// box, or a plain margin.
+  static double _labelGutter(MslDialogControl control) {
+    return switch (control.kind) {
+      MslControlKind.button => _mslFont(14) * 2 + 8,
+      MslControlKind.check || MslControlKind.radio => 26,
+      _ => 16,
+    };
+  }
+
+  static double _measureLabel(MslDialogControl control) {
+    final text = control.text.replaceAll('&', '');
+    final style = switch (control.kind) {
+      MslControlKind.button =>
+        TextStyle(fontSize: _mslFont(11.5), fontWeight: FontWeight.w600),
+      MslControlKind.text || MslControlKind.link =>
+        FrekText.dim.copyWith(fontSize: _mslFont(12)),
+      _ => FrekText.dim.copyWith(fontSize: _mslFont(11.5)),
+    };
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
   }
 
   /// Footer buttons are only synthesised when the block declared no buttons of
@@ -211,7 +294,7 @@ class _ScriptDialogCard extends ConsumerWidget {
             control.text,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: FrekText.dim.copyWith(fontSize: 12),
+            style: FrekText.dim.copyWith(fontSize: _mslFont(12)),
           ),
         );
       case MslControlKind.edit:
@@ -274,7 +357,7 @@ class _ScriptDialogCard extends ConsumerWidget {
                   control.text,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: FrekText.dim.copyWith(fontSize: 11.5),
+                  style: FrekText.dim.copyWith(fontSize: _mslFont(11.5)),
                 ),
               ),
             ],
@@ -305,7 +388,7 @@ class _ScriptDialogCard extends ConsumerWidget {
                   control.text,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: FrekText.dim.copyWith(fontSize: 11.5),
+                  style: FrekText.dim.copyWith(fontSize: _mslFont(11.5)),
                 ),
               ),
             ],
@@ -338,7 +421,7 @@ class _ScriptDialogCard extends ConsumerWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: FrekText.mono.copyWith(
-                      fontSize: 11,
+                      fontSize: _mslFont(11),
                       color: selected ? FrekColors.accent : FrekColors.textSecondary,
                     ),
                   ),
@@ -363,7 +446,7 @@ class _ScriptDialogCard extends ConsumerWidget {
               isExpanded: true,
               isDense: true,
               dropdownColor: FrekColors.surfaceHigh,
-              style: FrekText.dim.copyWith(fontSize: 11.5),
+              style: FrekText.dim.copyWith(fontSize: _mslFont(11.5)),
               items: [
                 for (final item in items)
                   DropdownMenuItem(value: item, child: Text(item, overflow: TextOverflow.ellipsis)),
@@ -389,7 +472,7 @@ class _ScriptDialogCard extends ConsumerWidget {
           ),
           child: Align(
             alignment: Alignment.topLeft,
-            child: Text(control.text, style: FrekText.faint.copyWith(fontSize: 10.5)),
+            child: Text(control.text, style: FrekText.faint.copyWith(fontSize: _mslFont(10.5))),
           ),
         );
       case MslControlKind.tab:
@@ -404,7 +487,7 @@ class _ScriptDialogCard extends ConsumerWidget {
               ),
               child: Text(
                 control.text.isEmpty ? 'Tab ${control.id}' : control.text,
-                style: FrekText.dim.copyWith(fontSize: 11),
+                style: FrekText.dim.copyWith(fontSize: _mslFont(11)),
               ),
             ),
           ],
@@ -418,7 +501,7 @@ class _ScriptDialogCard extends ConsumerWidget {
             control.text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: FrekText.dim.copyWith(fontSize: 11.5, color: FrekColors.accentDeep),
+            style: FrekText.dim.copyWith(fontSize: _mslFont(11.5), color: FrekColors.accentDeep),
           ),
         );
       case MslControlKind.progress:
@@ -496,11 +579,11 @@ class _EditControlState extends State<_EditControl> {
         child: TextField(
           controller: _controller,
           maxLines: widget.multiline ? 4 : 1,
-          style: FrekText.base.copyWith(fontSize: 12),
+          style: FrekText.base.copyWith(fontSize: _mslFont(12)),
           decoration: const InputDecoration(
             isDense: true,
             border: InputBorder.none,
-            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
           ),
           onChanged: widget.onChange,
         ),
@@ -525,11 +608,16 @@ class _DialogButton extends StatelessWidget {
         style: FilledButton.styleFrom(
           backgroundColor: FrekColors.accentDeep,
           foregroundColor: FrekColors.background,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          padding: EdgeInsets.symmetric(horizontal: _mslFont(14), vertical: _mslFont(6)),
           minimumSize: Size.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
-        child: Text(text, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: _mslFont(11.5), fontWeight: FontWeight.w600),
+        ),
       );
     }
     return OutlinedButton(
@@ -537,11 +625,16 @@ class _DialogButton extends StatelessWidget {
       style: OutlinedButton.styleFrom(
         foregroundColor: FrekColors.textSecondary,
         side: const BorderSide(color: FrekColors.borderStrong),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: EdgeInsets.symmetric(horizontal: _mslFont(14), vertical: _mslFont(6)),
         minimumSize: Size.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
-      child: Text(text, style: const TextStyle(fontSize: 11.5)),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: _mslFont(11.5)),
+      ),
     );
   }
 }

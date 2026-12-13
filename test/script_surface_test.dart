@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -112,13 +113,13 @@ void main() {
       await tester.pumpWidget(_host(instance));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('beta'));
+      await tester.tap(find.text('alpha'));
       await tester.pumpAndSettle();
       final container = ProviderScope.containerOf(
         tester.element(find.byType(ScriptSurfaceLayer)),
       );
       final controller = container.read(appControllerProvider.notifier) as SurfaceStubController;
-      expect(controller.dialogEvents.any((event) => event.contains('sclick:6:beta')), isTrue);
+      expect(controller.dialogEvents.any((event) => event.contains('sclick:6:alpha')), isTrue);
     });
 
     testWidgets('typing into an edit control reports an edit event', (tester) async {
@@ -152,6 +153,27 @@ void main() {
       );
       final controller = container.read(appControllerProvider.notifier) as SurfaceStubController;
       expect(controller.dialogEvents, contains('frek-form:closed'));
+    });
+
+    testWidgets('no control label is clipped, even when the table is mIRC-sized', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(900, 700));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // dbu geometry: a 300x160 table whose Cancel button is declared 50 wide,
+      // which is narrower than the label needs once scaled by kMslDialogUnit.
+      final layout = MslDialogLayout(name: 'tight', title: 'Tight', width: 300, height: 160);
+      layout.controls.addAll([
+        MslDialogControl(id: 1, kind: MslControlKind.text, text: 'A long label that needs room:', x: 8, y: 8, w: 40, h: 12),
+        MslDialogControl(id: 2, kind: MslControlKind.button, text: '&Cancel', x: 240, y: 130, w: 50, h: 18, styles: 'cancel'),
+        MslDialogControl(id: 3, kind: MslControlKind.check, text: 'Remember this choice', x: 8, y: 40, w: 40, h: 12),
+      ]);
+      await tester.pumpWidget(_host(MslDialogInstance(layout: layout, modal: false)));
+      await tester.pumpAndSettle();
+
+      for (final label in ['A long label that needs room:', 'Cancel', 'Remember this choice']) {
+        final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
+        expect(paragraph.didExceedMaxLines, isFalse, reason: '"$label" is clipped');
+      }
     });
 
     testWidgets('a narrow window still lays the dialog out without overflow', (tester) async {
