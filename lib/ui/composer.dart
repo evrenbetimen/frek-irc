@@ -1,0 +1,347 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'package:frek_irc/data/models.dart';
+import 'package:frek_irc/irc/formatting.dart';
+import 'package:frek_irc/state/app_controller.dart';
+import 'package:frek_irc/ui/theme.dart';
+
+class Composer extends ConsumerStatefulWidget {
+  const Composer({super.key, required this.network, required this.target});
+
+  final NetworkView network;
+  final TargetView target;
+
+  @override
+  ConsumerState<Composer> createState() => _ComposerState();
+}
+
+class _ComposerState extends ConsumerState<Composer> {
+  final TextEditingController _controller = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
+  int _historyIndex = -1;
+  String _draft = '';
+  DateTime _lastSend = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final target = widget.target;
+    final network = widget.network;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+      decoration: const BoxDecoration(color: FrekColors.background),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: FrekColors.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: FrekColors.borderStrong),
+            ),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                  child: Focus(
+                    onKeyEvent: (node, event) => _onKey(event),
+                    child: TextField(
+                      controller: _controller,
+                      focusNode: _focusNode,
+                      autofocus: true,
+                      maxLines: 6,
+                      minLines: 1,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.send,
+                      onChanged: (_) => ref.read(appControllerProvider.notifier).composerChanged(),
+                      onSubmitted: (_) => _send(),
+                      style: FrekText.base.copyWith(fontSize: 13.5),
+                      cursorWidth: 1.6,
+                      cursorRadius: const Radius.circular(1),
+                      decoration: InputDecoration(
+                        hintText: 'Message ${target.name}',
+                        hintStyle: FrekText.faint.copyWith(fontSize: 13),
+                        contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                      ),
+                    ),
+                  ),
+                ),
+                _Toolbar(
+                  onFormat: _wrap,
+                  onColor: _insertColor,
+                  disabled: !network.isConnected,
+                  hint: target.isChannel ? target.name : 'direct message',
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  KeyEventResult _onKey(KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    final alt = HardwareKeyboard.instance.isAltPressed;
+    final meta = HardwareKeyboard.instance.isMetaPressed;
+
+    if ((key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) &&
+        !shift &&
+        !alt &&
+        !meta) {
+      _send();
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.arrowUp && !shift && !meta) {
+      final selection = _controller.selection;
+      final text = _controller.text;
+      final atStart = !selection.isValid || selection.baseOffset <= 0;
+      if (atStart || text.isEmpty) {
+        _recallHistory(-1);
+        return KeyEventResult.handled;
+      }
+    }
+
+    if (key == LogicalKeyboardKey.arrowDown && !shift && !meta) {
+      final text = _controller.text;
+      final selection = _controller.selection;
+      if (text.isEmpty || selection.baseOffset >= text.length) {
+        if (_historyIndex >= 0) {
+          _recallHistory(1);
+          return KeyEventResult.handled;
+        }
+      }
+    }
+
+    if (key == LogicalKeyboardKey.tab) {
+      _completeNick();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _send() {
+    final now = DateTime.now();
+    if (now.difference(_lastSend).inMilliseconds < 60) return;
+    _lastSend = now;
+    final text = _controller.text;
+    if (text.trim().isEmpty) return;
+    ref.read(appControllerProvider.notifier).sendMessage(text);
+    _controller.clear();
+    _historyIndex = -1;
+    _draft = '';
+  }
+
+  void _recallHistory(int direction) {
+    final history =
+        ref.read(appControllerProvider.notifier).composerHistory(widget.network.record.id, widget.target.name);
+    if (history.isEmpty) return;
+    if (_historyIndex == -1 && direction < 0) {
+      _draft = _controller.text;
+    }
+    var index = _historyIndex + (direction < 0 ? 1 : -1);
+    if (index < -1) index = -1;
+    if (index >= history.length) index = history.length - 1;
+    _historyIndex = index;
+    final value = index < 0 ? _draft : history[history.length - 1 - index];
+    _controller.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
+  }
+
+  void _completeNick() {
+    final text = _controller.text;
+    final selection = _controller.selection;
+    if (!selection.isValid) return;
+    final caret = selection.baseOffset;
+    final before = text.substring(0, caret);
+    final match = RegExp(r'([A-Za-z0-9_\[\]\\`^{}|\-]+)$').firstMatch(before);
+    if (match == null) return;
+    final prefix = match.group(1)!.toLowerCase();
+    final candidates = widget.target.members
+        .map((member) => member.nick)
+        .where((nick) => nick.toLowerCase().startsWith(prefix))
+        .toList();
+    if (candidates.isEmpty) return;
+    final completion = candidates.first;
+    final startsWithPrefix = before.trimLeft().isEmpty;
+    final replacement = startsWithPrefix ? '$completion: ' : completion;
+    final newText = text.replaceRange(match.start, caret, replacement);
+    _controller.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(offset: match.start + replacement.length),
+    );
+  }
+
+  void _wrap(String marker) {
+    final value = _controller.value;
+    final selection = value.selection;
+    final text = value.text;
+    if (!selection.isValid) {
+      _controller.value = TextEditingValue(
+        text: '$text$marker$marker',
+        selection: TextSelection.collapsed(offset: text.length + marker.length),
+      );
+      return;
+    }
+    final selected = selection.textInside(text);
+    final newText = text.replaceRange(selection.start, selection.end, '$marker$selected$marker');
+    _controller.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection(
+        baseOffset: selection.start + marker.length,
+        extentOffset: selection.start + marker.length + selected.length,
+      ),
+    );
+    _focusNode.requestFocus();
+  }
+
+  void _insertColor(int index) {
+    _wrap(IrcFormatting.colorCode(index));
+    _focusNode.requestFocus();
+  }
+}
+
+class _Toolbar extends StatelessWidget {
+  const _Toolbar({
+    required this.onFormat,
+    required this.onColor,
+    required this.disabled,
+    required this.hint,
+  });
+
+  final ValueChanged<String> onFormat;
+  final ValueChanged<int> onColor;
+  final bool disabled;
+  final String hint;
+
+  static const List<int> _colors = <int>[4, 7, 8, 9, 10, 12, 2, 3, 6, 13, 14];
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(8, 3, 10, 5),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: FrekColors.border)),
+      ),
+      child: Row(
+        children: [
+          _FormatButton(label: 'B', tooltip: 'Bold (⌘B style)', bold: true, onTap: () => onFormat('\x02')),
+          _FormatButton(label: 'I', tooltip: 'Italic', italic: true, onTap: () => onFormat('\x1D')),
+          _FormatButton(label: 'U', tooltip: 'Underline', underline: true, onTap: () => onFormat('\x1F')),
+          _ColorButton(colors: _colors, onPick: onColor),
+          _FormatButton(label: 'ab', tooltip: 'Monospace', mono: true, onTap: () => onFormat('\x11')),
+          const Spacer(),
+          Text(
+            disabled ? 'offline' : hint,
+            style: FrekText.faint.copyWith(fontSize: 10.5),
+          ),
+          const SizedBox(width: 12),
+          Text('↵ send', style: FrekText.faint.copyWith(fontSize: 10.5)),
+          const SizedBox(width: 8),
+          Text('⇧↵ newline', style: FrekText.faint.copyWith(fontSize: 10.5)),
+        ],
+      ),
+    );
+  }
+}
+
+class _FormatButton extends StatelessWidget {
+  const _FormatButton({
+    required this.label,
+    required this.tooltip,
+    required this.onTap,
+    this.bold = false,
+    this.italic = false,
+    this.underline = false,
+    this.mono = false,
+  });
+
+  final String label;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool bold;
+  final bool italic;
+  final bool underline;
+  final bool mono;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkResponse(
+        onTap: onTap,
+        radius: 14,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: mono ? 10 : 11.5,
+              fontFamily: mono ? 'Menlo' : kUiFont,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+              fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+              decoration: underline ? TextDecoration.underline : TextDecoration.none,
+              color: FrekColors.textTertiary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ColorButton extends StatelessWidget {
+  const _ColorButton({required this.colors, required this.onPick});
+
+  final List<int> colors;
+  final ValueChanged<int> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<int>(
+      tooltip: 'Colour',
+      padding: EdgeInsets.zero,
+      iconSize: 14,
+      icon: const Icon(Icons.palette_outlined, size: 14, color: FrekColors.textTertiary),
+      onSelected: onPick,
+      itemBuilder: (context) => [
+        PopupMenuItem<int>(
+          enabled: false,
+          height: 44,
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final index in colors)
+                InkWell(
+                  onTap: () => Navigator.pop(context, index),
+                  child: Container(
+                    width: 18,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: Color(IrcFormatting.resolveColor(index)),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: FrekColors.borderStrong),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
