@@ -2,11 +2,13 @@ import Cocoa
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
-  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+  // NSWindow receives these because registerForDraggedTypes makes it a drag
+  // destination; the protocol is informal, so there is nothing to override.
+  func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
     return acceptsFiles(sender) ? .copy : []
   }
 
-  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+  func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     guard let urls = sender.draggingPasteboard.readObjects(
       forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
       !urls.isEmpty
