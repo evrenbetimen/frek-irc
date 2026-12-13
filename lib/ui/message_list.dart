@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
@@ -8,21 +9,84 @@ import 'package:frek_irc/ui/message_media.dart';
 import 'package:frek_irc/ui/theme.dart';
 import 'package:frek_irc/ui/widgets/irc_text.dart';
 
-class MessageList extends ConsumerWidget {
+class MessageList extends ConsumerStatefulWidget {
   const MessageList({
     super.key,
     required this.network,
     required this.target,
     required this.myNick,
+    this.compact = false,
+    this.focusMessageId,
   });
 
   final NetworkView network;
   final TargetView target;
   final String myNick;
+  final bool compact;
+  final String? focusMessageId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MessageList> createState() => _MessageListState();
+}
+
+class _MessageListState extends ConsumerState<MessageList> {
+  final ScrollController _scroll = ScrollController();
+  final Map<String, GlobalKey> _rowKeys = <String, GlobalKey>{};
+  String? _handledFocus;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.focusMessageId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _jumpTo(widget.focusMessageId!));
+    }
+  }
+
+  @override
+  void didUpdateWidget(MessageList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final focus = widget.focusMessageId;
+    if (focus != null && focus != _handledFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _jumpTo(focus));
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Scrolls near the message, then refines once the row is laid out.
+  void _jumpTo(String msgId) {
+    _handledFocus = msgId;
+    final rows = _buildRows(widget.target.messages);
+    final index = rows.indexWhere((row) => row.message.msgId == msgId);
+    if (index < 0) return;
+    if (_scroll.hasClients) {
+      final position = _scroll.position;
+      final fraction = index / rows.length;
+      final target = position.maxScrollExtent * fraction;
+      _scroll.jumpTo(
+        target.clamp(position.minScrollExtent, position.maxScrollExtent),
+      );
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final context = _rowKeys[msgId]?.currentContext;
+      if (context != null) {
+        Scrollable.ensureVisible(context, alignment: 0.35, duration: const Duration(milliseconds: 180));
+      }
+    });
+    ref.read(appControllerProvider.notifier).consumeJump();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final controller = ref.read(appControllerProvider.notifier);
+    final state = ref.watch(appControllerProvider);
+    final target = widget.target;
+    final network = widget.network;
+    final myNick = widget.myNick;
     final rows = _buildRows(target.messages);
 
     if (rows.isEmpty) {
@@ -39,18 +103,26 @@ class MessageList extends ConsumerWidget {
         return false;
       },
       child: ListView.builder(
+        controller: _scroll,
         reverse: true,
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+        padding: EdgeInsets.fromLTRB(widget.compact ? 10 : 16, 14, widget.compact ? 10 : 16, 12),
         itemCount: rows.length,
         itemBuilder: (context, index) {
           final row = rows[rows.length - 1 - index];
+          final msgId = row.message.msgId;
+          final key = msgId == null ? null : (_rowKeys[msgId] ??= GlobalKey());
           return _MessageRowWidget(
-            key: ValueKey('msg-${row.message.time.microsecondsSinceEpoch}-$index'),
+            key: key ?? ValueKey('msg-${row.message.time.microsecondsSinceEpoch}-$index'),
             row: row,
             network: network,
             target: target,
             myNick: myNick,
+            compact: widget.compact,
+            focused: state.focusedMessageId != null && state.focusedMessageId == msgId,
             onNickTap: (nick) => controller.openDirectMessage(network.record.id, nick),
+            onReply: () => controller.startReply(row.message),
+            onOpenThread: () => controller.openThread(row.message),
+            onJump: (id) => controller.requestJump(id),
           );
         },
       ),
@@ -87,7 +159,7 @@ class _Row {
   final bool grouped;
 }
 
-class _MessageRowWidget extends StatelessWidget {
+class _MessageRowWidget extends ConsumerWidget {
   const _MessageRowWidget({
     super.key,
     required this.row,
@@ -95,6 +167,11 @@ class _MessageRowWidget extends StatelessWidget {
     required this.target,
     required this.myNick,
     required this.onNickTap,
+    required this.onReply,
+    required this.onOpenThread,
+    required this.onJump,
+    this.compact = false,
+    this.focused = false,
   });
 
   final _Row row;
@@ -102,10 +179,23 @@ class _MessageRowWidget extends StatelessWidget {
   final TargetView target;
   final String myNick;
   final ValueChanged<String> onNickTap;
+  final VoidCallback onReply;
+  final VoidCallback onOpenThread;
+  final ValueChanged<String> onJump;
+  final bool compact;
+  final bool focused;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final message = row.message;
+    final replyTo = message.replyTo;
+    final quoted = replyTo == null
+        ? null
+        : ref.read(appControllerProvider.notifier).messageByMsgId(
+              message.networkId,
+              message.target,
+              replyTo,
+            );
     final children = <Widget>[
       if (row.showDay) _DayDivider(time: message.time),
       switch (message.kind) {
@@ -128,6 +218,7 @@ class _MessageRowWidget extends StatelessWidget {
             grouped: row.grouped,
             myNick: myNick,
             onNickTap: onNickTap,
+            compact: compact,
           ),
       },
       if (message.kind == MessageKind.message ||
@@ -138,7 +229,130 @@ class _MessageRowWidget extends StatelessWidget {
           child: MessageAttachments(text: message.text),
         ),
     ];
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+    return Builder(builder: (context) {
+      final body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+      return GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onSecondaryTapDown: (details) => _showMenu(context, details.globalPosition),
+        child: Container(
+          decoration: focused
+              ? BoxDecoration(
+                  color: FrekColors.accent.withValues(alpha: 0.06),
+                  border: Border(
+                    left: BorderSide(color: FrekColors.accent, width: 2),
+                  ),
+                )
+              : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (quoted != null || replyTo != null)
+                Padding(
+                  padding: EdgeInsets.only(left: compact ? 6 : 8, top: 3, bottom: 1),
+                  child: _QuotedReply(
+                    original: quoted,
+                    missingId: replyTo!,
+                    onJump: onJump,
+                  ),
+                ),
+              body,
+            ],
+          ),
+        ),
+      );
+    });
+  }
+
+  Future<void> _showMenu(BuildContext context, Offset position) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (overlay == null) return;
+    final selected = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(position.dx, position.dy, 0, 0),
+        Offset.zero & overlay.size,
+      ),
+      color: FrekColors.surfaceHigh,
+      items: <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(value: 'reply', child: Text('Reply', style: FrekText.dim)),
+        PopupMenuItem<String>(
+          value: 'thread',
+          child: Text('Open thread', style: FrekText.dim),
+        ),
+        PopupMenuItem<String>(
+          value: 'copy',
+          child: Text('Copy text', style: FrekText.dim),
+        ),
+      ],
+    );
+    if (!context.mounted) return;
+    switch (selected) {
+      case 'reply':
+        onReply();
+      case 'thread':
+        onOpenThread();
+      case 'copy':
+        Clipboard.setData(ClipboardData(text: row.message.text));
+    }
+  }
+}
+
+/// The quoted line shown above a reply, or a plain note when the original is
+/// not in the archive.
+class _QuotedReply extends StatelessWidget {
+  const _QuotedReply({
+    required this.original,
+    required this.missingId,
+    required this.onJump,
+  });
+
+  final ChatMessage? original;
+  final String missingId;
+  final ValueChanged<String> onJump;
+
+  @override
+  Widget build(BuildContext context) {
+    final message = original;
+    if (message == null) {
+      return Row(
+        children: [
+          Container(width: 2, height: 13, color: FrekColors.borderStrong),
+          const SizedBox(width: 6),
+          Text(
+            'original unavailable',
+            style: FrekText.faint.copyWith(fontSize: 10.5, fontStyle: FontStyle.italic),
+          ),
+        ],
+      );
+    }
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () => onJump(message.msgId ?? missingId),
+        child: Row(
+          children: [
+            Container(width: 2, height: 13, color: FrekColors.accent.withValues(alpha: 0.5)),
+            const SizedBox(width: 6),
+            Text(
+              '${message.nick} ',
+              style: FrekText.faint.copyWith(
+                fontSize: 10.5,
+                color: nickColor(message.nick),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            Flexible(
+              child: Text(
+                message.text.replaceAll(RegExp(r'\s+'), ' ').trim(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: FrekText.faint.copyWith(fontSize: 10.5),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -148,12 +362,14 @@ class _ChatLine extends StatelessWidget {
     required this.grouped,
     required this.myNick,
     required this.onNickTap,
+    this.compact = false,
   });
 
   final ChatMessage message;
   final bool grouped;
   final String myNick;
   final ValueChanged<String> onNickTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -175,11 +391,13 @@ class _ChatLine extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              width: 54,
+              width: compact ? 38 : 54,
               child: grouped
                   ? null
                   : Text(
-                      _timeFormat.format(message.time.toLocal()),
+                      compact
+                          ? DateFormat('HH:mm').format(message.time.toLocal())
+                          : _timeFormat.format(message.time.toLocal()),
                       style: FrekText.faint.copyWith(
                         fontSize: 10.5,
                         fontFeatures: const [FontFeature.tabularFigures()],
@@ -187,6 +405,40 @@ class _ChatLine extends StatelessWidget {
                       ),
                     ),
             ),
+            if (compact)
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            message.nick,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 1.4,
+                              fontWeight: FontWeight.w600,
+                              color: mention ? FrekColors.mention : color,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    SelectionArea(
+                      child: IrcText(
+                        message.text,
+                        baseStyle: FrekText.base.copyWith(
+                          color: message.isSelf ? FrekColors.text : const Color(0xFFDDE2EA),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else ...[
             SizedBox(
               width: 118,
               child: grouped
@@ -230,6 +482,7 @@ class _ChatLine extends StatelessWidget {
                 ),
               ),
             ),
+            ],
           ],
         ),
       ),

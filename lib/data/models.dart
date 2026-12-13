@@ -338,6 +338,51 @@ class TransferView {
   double get progress => size <= 0 ? 0 : (transferred / size).clamp(0.0, 1.0);
 }
 
+/// The message the composer is answering.
+class ReplyDraft {
+  const ReplyDraft({
+    required this.networkId,
+    required this.target,
+    required this.msgId,
+    required this.nick,
+    required this.text,
+  });
+
+  final String networkId;
+  final String target;
+  final String msgId;
+  final String nick;
+  final String text;
+
+  String get preview {
+    final flat = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return flat.length > 120 ? '${flat.substring(0, 120)}…' : flat;
+  }
+}
+
+/// A message and every reply underneath it, for the thread pane.
+class ThreadView {
+  const ThreadView({
+    required this.networkId,
+    required this.target,
+    required this.root,
+    required this.replies,
+    this.loading = false,
+    this.available = true,
+  });
+
+  final String networkId;
+  final String target;
+  final ChatMessage root;
+  final List<ChatMessage> replies;
+  final bool loading;
+
+  /// False when the referenced message is not in the archive.
+  final bool available;
+
+  int get replyCount => replies.length;
+}
+
 class AppSnapshot {
   const AppSnapshot({
     this.networks = const [],
@@ -352,6 +397,9 @@ class AppSnapshot {
     this.recentActivity = const [],
     this.transfers = const [],
     this.settings,
+    this.replyDraft,
+    this.thread,
+    this.focusedMessageId,
   });
 
   final List<NetworkView> networks;
@@ -372,6 +420,15 @@ class AppSnapshot {
 
   /// Media, DCC and notification preferences.
   final AppSettings? settings;
+
+  /// The message the composer is answering, if any.
+  final ReplyDraft? replyDraft;
+
+  /// The thread pane contents, when open.
+  final ThreadView? thread;
+
+  /// A msgid the log should scroll to and flash.
+  final String? focusedMessageId;
 
   NetworkView? get selectedNetwork {
     final current = selection;

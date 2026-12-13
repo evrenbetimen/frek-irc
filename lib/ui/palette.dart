@@ -11,7 +11,9 @@ import 'package:frek_irc/state/app_controller.dart';
 import 'package:frek_irc/ui/theme.dart';
 
 class PaletteOverlay extends ConsumerStatefulWidget {
-  const PaletteOverlay({super.key});
+  const PaletteOverlay({super.key, this.compact = false});
+
+  final bool compact;
 
   @override
   ConsumerState<PaletteOverlay> createState() => _PaletteOverlayState();
@@ -63,18 +65,19 @@ class _PaletteOverlayState extends ConsumerState<PaletteOverlay> {
           ),
         ),
         Positioned(
-          top: 96,
+          top: widget.compact ? 0 : 96,
           left: 0,
           right: 0,
+          bottom: widget.compact ? 0 : null,
           child: Center(
             child: Material(
               color: Colors.transparent,
               child: Container(
-                width: 620,
-                constraints: const BoxConstraints(maxHeight: 520),
+                width: widget.compact ? double.infinity : 620,
+                constraints: BoxConstraints(maxHeight: widget.compact ? double.infinity : 520),
                 decoration: BoxDecoration(
                   color: const Color(0xFF121620),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(widget.compact ? 0 : 14),
                   border: Border.all(color: FrekColors.borderStrong),
                   boxShadow: const [
                     BoxShadow(

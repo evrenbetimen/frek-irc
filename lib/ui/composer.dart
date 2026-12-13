@@ -11,10 +11,16 @@ import 'package:frek_irc/state/app_controller.dart';
 import 'package:frek_irc/ui/theme.dart';
 
 class Composer extends ConsumerStatefulWidget {
-  const Composer({super.key, required this.network, required this.target});
+  const Composer({
+    super.key,
+    required this.network,
+    required this.target,
+    this.compact = false,
+  });
 
   final NetworkView network;
   final TargetView target;
+  final bool compact;
 
   @override
   ConsumerState<Composer> createState() => _ComposerState();
@@ -110,12 +116,21 @@ class _ComposerState extends ConsumerState<Composer> {
   Widget build(BuildContext context) {
     final target = widget.target;
     final network = widget.network;
+    final draft = ref.watch(appControllerProvider).replyDraft;
+    final replyingTo = draft != null &&
+            draft.networkId == network.record.id &&
+            draft.target.toLowerCase() == target.name.toLowerCase()
+        ? draft
+        : null;
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+      padding: widget.compact
+          ? const EdgeInsets.fromLTRB(8, 6, 8, 8)
+          : const EdgeInsets.fromLTRB(16, 10, 16, 14),
       decoration: const BoxDecoration(color: FrekColors.background),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (replyingTo != null) _ReplyStrip(draft: replyingTo),
           Container(
             decoration: BoxDecoration(
               color: FrekColors.surface,
@@ -150,6 +165,7 @@ class _ComposerState extends ConsumerState<Composer> {
                   ),
                 ),
                 _Toolbar(
+                  compact: widget.compact,
                   uploading: _uploading,
                   onAttach: _pickAndUpload,
                   onPasteImage: _pasteImage,
@@ -297,8 +313,56 @@ class _ComposerState extends ConsumerState<Composer> {
   }
 }
 
+/// The "replying to" strip that sits above the input box.
+class _ReplyStrip extends ConsumerWidget {
+  const _ReplyStrip({required this.draft});
+
+  final ReplyDraft draft;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+      decoration: BoxDecoration(
+        color: FrekColors.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: FrekColors.border),
+      ),
+      child: Row(
+        children: [
+          Container(width: 2, height: 16, color: FrekColors.accent),
+          const SizedBox(width: 8),
+          Text('Replying to ', style: FrekText.faint.copyWith(fontSize: 11)),
+          Text(
+            draft.nick,
+            style: FrekText.dim.copyWith(fontSize: 11, color: nickColor(draft.nick)),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              draft.preview,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: FrekText.faint.copyWith(fontSize: 11),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Cancel reply (esc)',
+            onPressed: () => ref.read(appControllerProvider.notifier).cancelReply(),
+            icon: const Icon(Icons.close_rounded, size: 14),
+            color: FrekColors.textTertiary,
+            visualDensity: VisualDensity.compact,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Toolbar extends StatelessWidget {
   const _Toolbar({
+    required this.compact,
     required this.onFormat,
     required this.onColor,
     required this.disabled,
@@ -308,6 +372,7 @@ class _Toolbar extends StatelessWidget {
     required this.onPasteImage,
   });
 
+  final bool compact;
   final ValueChanged<String> onFormat;
   final ValueChanged<int> onColor;
   final bool disabled;
@@ -371,10 +436,12 @@ class _Toolbar extends StatelessWidget {
             disabled ? 'offline' : hint,
             style: FrekText.faint.copyWith(fontSize: 10.5),
           ),
-          const SizedBox(width: 12),
-          Text('↵ send', style: FrekText.faint.copyWith(fontSize: 10.5)),
-          const SizedBox(width: 8),
-          Text('⇧↵ newline', style: FrekText.faint.copyWith(fontSize: 10.5)),
+          if (!compact) ...[
+            const SizedBox(width: 12),
+            Text('↵ send', style: FrekText.faint.copyWith(fontSize: 10.5)),
+            const SizedBox(width: 8),
+            Text('⇧↵ newline', style: FrekText.faint.copyWith(fontSize: 10.5)),
+          ],
         ],
       ),
     );

@@ -39,8 +39,13 @@ class Shell extends ConsumerWidget {
           showTransfersDialog(context, ref);
         },
         const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (ref.read(appControllerProvider).paletteOpen) {
+          final snapshot = ref.read(appControllerProvider);
+          if (snapshot.paletteOpen) {
             controller.closePalette();
+          } else if (snapshot.replyDraft != null) {
+            controller.cancelReply();
+          } else if (snapshot.thread != null) {
+            controller.closeThread();
           }
         },
         const SingleActivator(LogicalKeyboardKey.keyJ, meta: true): () {
@@ -56,24 +61,36 @@ class Shell extends ConsumerWidget {
       },
       child: Focus(
         autofocus: true,
-        child: Scaffold(
-          backgroundColor: FrekColors.background,
-          body: Stack(
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact = constraints.maxWidth <= 760;
+            return Scaffold(
+              backgroundColor: FrekColors.background,
+              drawer: compact
+                  ? const Drawer(
+                      width: 280,
+                      backgroundColor: FrekColors.background,
+                      child: SafeArea(child: Sidebar()),
+                    )
+                  : null,
+              body: Stack(
                 children: [
-                  const Sidebar(),
-                  Expanded(
-                    child: state.ready
-                        ? const ChatView()
-                        : const _LoadingWorkspace(),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!compact) const Sidebar(),
+                      Expanded(
+                        child: state.ready
+                            ? const ChatView()
+                            : const _LoadingWorkspace(),
+                      ),
+                    ],
                   ),
+                  if (state.paletteOpen) PaletteOverlay(compact: compact),
                 ],
               ),
-              if (state.paletteOpen) const PaletteOverlay(),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );

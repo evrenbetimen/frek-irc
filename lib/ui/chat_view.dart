@@ -8,6 +8,7 @@ import 'package:frek_irc/ui/composer.dart';
 import 'package:frek_irc/ui/message_list.dart';
 import 'package:frek_irc/ui/network_editor.dart';
 import 'package:frek_irc/ui/nick_list.dart';
+import 'package:frek_irc/ui/thread_pane.dart';
 import 'package:frek_irc/ui/theme.dart';
 
 class ChatView extends ConsumerWidget {
@@ -25,59 +26,86 @@ class ChatView extends ConsumerWidget {
 
     final myNick =
         network.currentNick.isEmpty ? network.record.nick : network.currentNick;
+    final thread = state.thread;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _ChatHeader(network: network, target: target, state: state),
-        if (!network.isConnected) _ConnectionBanner(network: network),
-        Expanded(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: MessageList(
-                        network: network,
-                        target: target,
-                        myNick: myNick,
-                      ),
-                    ),
-                    Composer(
-                      key: ValueKey('composer-${network.record.id}-${target.key}'),
-                      network: network,
-                      target: target,
-                    ),
-                  ],
-                ),
-              ),
-              if (state.nickListVisible && target.isChannel) ...[
-                const VerticalDivider(width: 1),
-                NickList(network: network, target: target, myNick: myNick),
-              ],
-            ],
+    return LayoutBuilder(builder: (context, constraints) {
+      final compact = constraints.maxWidth <= 760;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _ChatHeader(
+            network: network,
+            target: target,
+            state: state,
+            compact: compact,
           ),
-        ),
-      ],
-    );
+          if (!network.isConnected) _ConnectionBanner(network: network),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: MessageList(
+                          network: network,
+                          target: target,
+                          myNick: myNick,
+                          compact: compact,
+                          focusMessageId: state.focusedMessageId,
+                        ),
+                      ),
+                      SafeArea(
+                        top: false,
+                        child: Composer(
+                          key: ValueKey('composer-${network.record.id}-${target.key}'),
+                          network: network,
+                          target: target,
+                          compact: compact,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (thread != null &&
+                    thread.networkId == network.record.id &&
+                    thread.target.toLowerCase() == target.name.toLowerCase() &&
+                    !compact) ...[
+                  const VerticalDivider(width: 1),
+                  ThreadPane(thread: thread),
+                ] else if (state.nickListVisible && target.isChannel && !compact) ...[
+                  const VerticalDivider(width: 1),
+                  NickList(network: network, target: target, myNick: myNick),
+                ],
+              ],
+            ),
+          ),
+        ],
+      );
+    });
   }
 }
 
 class _ChatHeader extends ConsumerWidget {
-  const _ChatHeader({required this.network, required this.target, required this.state});
+  const _ChatHeader({
+    required this.network,
+    required this.target,
+    required this.state,
+    this.compact = false,
+  });
 
   final NetworkView network;
   final TargetView target;
   final AppSnapshot state;
+  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(appControllerProvider.notifier);
     final memberCount = target.members.length;
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 14, 14, 12),
+      padding: EdgeInsets.fromLTRB(compact ? 6 : 20, compact ? 10 : 14, 14, 12),
       decoration: const BoxDecoration(
         color: FrekColors.surface,
         border: Border(bottom: BorderSide(color: FrekColors.border)),
@@ -87,6 +115,14 @@ class _ChatHeader extends ConsumerWidget {
         children: [
           Row(
             children: [
+              if (compact)
+                IconButton(
+                  tooltip: 'Channels',
+                  onPressed: () => Scaffold.of(context).openDrawer(),
+                  icon: const Icon(Icons.menu_rounded, size: 18),
+                  color: FrekColors.textSecondary,
+                  visualDensity: VisualDensity.compact,
+                ),
               if (target.isChannel)
                 Text(
                   '#',
@@ -129,7 +165,28 @@ class _ChatHeader extends ConsumerWidget {
               const Spacer(),
               if (target.typing.isNotEmpty)
                 _TypingHint(nicks: target.typing),
-              if (target.isChannel)
+              if (target.isChannel && compact)
+                _HeaderAction(
+                  icon: Icons.people_alt_outlined,
+                  tooltip: 'Members',
+                  onTap: () => showModalBottomSheet<void>(
+                    context: context,
+                    backgroundColor: FrekColors.surface,
+                    isScrollControlled: true,
+                    builder: (context) => DraggableScrollableSheet(
+                      expand: false,
+                      initialChildSize: 0.6,
+                      builder: (context, scrollController) => SingleChildScrollView(
+                        controller: scrollController,
+                        child: SizedBox(
+                          height: MediaQuery.of(context).size.height * 0.55,
+                          child: NickList(network: network, target: target, myNick: network.currentNick.isEmpty ? network.record.nick : network.currentNick),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else if (target.isChannel)
                 _HeaderChip(
                   icon: Icons.people_alt_outlined,
                   label: '$memberCount',
