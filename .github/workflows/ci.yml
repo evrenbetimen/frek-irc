@@ -46,11 +46,43 @@ jobs:
       - name: Test
         run: flutter test --reporter expanded --exclude-tags live
 
+  changes:
+    name: what changed
+    # The macOS build below is the 10x-cost runner, so it only runs when a pull
+    # request can actually change the bundle. This job is a few seconds of
+    # ubuntu and keeps the gate unchanged on every PR.
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    outputs:
+      bundle: ${{ steps.filter.outputs.bundle }}
+    steps:
+      - name: Does this pull request touch the app or its macOS shell?
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" \
+            --jq '.[].filename' > "$RUNNER_TEMP/files.txt"
+          sed 's/^/  /' "$RUNNER_TEMP/files.txt"
+          if grep -E '^(lib/|macos/|assets/|pubspec\.(yaml|lock)$)' "$RUNNER_TEMP/files.txt" > /dev/null; then
+            echo "bundle=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "bundle=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build-macos:
     name: build macOS (debug)
     runs-on: macos-latest
     timeout-minutes: 40
-    needs: analyze-and-test
+    needs: [analyze-and-test, changes]
+    # Runs on every push to main and on a pull request only when the app, the
+    # macOS shell or the dependencies changed. Everything else is covered by the
+    # gate, the Linux job and the Windows job.
+    if: >-
+      always() &&
+      needs.analyze-and-test.result == 'success' &&
+      (github.event_name == 'push' || needs.changes.outputs.bundle == 'true')
     steps:
       - name: Check out
         uses: actions/checkout@v5
