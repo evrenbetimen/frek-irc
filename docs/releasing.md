@@ -108,9 +108,10 @@ This is how v0.6.0 was published: run 49107442036 built macOS, Windows and Linux
 successfully, the publish job was never scheduled by the account's billing state,
 and the release was finished from the run's three artefacts.
 
-Note that a private repository's `releases/download/...` URLs are not reachable
-anonymously, so an app whose repository is private cannot read the update feed
-without a token. The assets themselves are attached either way.
+The repository is public, so `releases/latest/download/update.json` resolves
+without a token and the About panel's update check works against the real
+release. A private repository would not: GitHub does not serve release downloads
+anonymously, and the feed would return 404.
 
 ## Build metadata in the app
 
