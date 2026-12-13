@@ -282,6 +282,24 @@ class AwayEvent extends IrcEvent {
 
 /// Anything the server wants to tell us outside a channel: MOTD, numerics,
 /// errors, monitor notifications.
+/// A non-ACTION CTCP message, e.g. a DCC offer.
+class CtcpEvent extends IrcEvent {
+  const CtcpEvent({
+    required this.nick,
+    required this.target,
+    required this.verb,
+    this.argument = '',
+  });
+
+  final String nick;
+  final String target;
+  final String verb;
+  final String argument;
+
+  /// The full CTCP body, which is what the DCC parser expects.
+  String get body => argument.isEmpty ? verb : '$verb $argument';
+}
+
 class ServerNoticeEvent extends IrcEvent {
   const ServerNoticeEvent(this.text, {this.numeric, this.target = '*server*'});
 

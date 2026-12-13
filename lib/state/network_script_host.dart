@@ -1,6 +1,8 @@
 /// Binds the mSL interpreter to one live network inside the app.
 library;
 
+import 'dart:async';
+
 import 'package:frek_irc/data/models.dart';
 import 'package:frek_irc/script/msl_host.dart';
 import 'package:frek_irc/state/app_controller.dart';
@@ -244,6 +246,49 @@ class NetworkScriptHost implements MslHost {
 
   @override
   List<String> listScriptFiles() => controller.scriptService.listFiles();
+
+  @override
+  String dccCommand(String action, List<String> arguments) {
+    final controller = this.controller;
+    switch (action) {
+      case 'send':
+        final reverse = arguments.isNotEmpty && arguments.first.startsWith('-');
+        final rest = reverse ? arguments.sublist(1) : arguments;
+        if (rest.length < 2) return 'usage: /dcc send [-r] <nick> <file>';
+        unawaited(
+          controller
+              .sendDccFile(networkId, rest[0], rest.sublist(1).join(' '), reverse: reverse)
+              .catchError((Object error) {
+            controller.scriptEcho(networkId, 'dcc: $error');
+            return throw error;
+          }),
+        );
+        return 'dcc: offering ${rest.sublist(1).join(' ')} to ${rest[0]}';
+      case 'get':
+        if (arguments.length < 2) return 'usage: /dcc get <nick> <file>';
+        final offer = controller.pendingDccOffer(
+          networkId,
+          arguments.first,
+          arguments.sublist(1).join(' '),
+        );
+        if (offer == null) return 'dcc: no offer of ${arguments.sublist(1).join(' ')} from ${arguments.first}';
+        unawaited(controller.acceptDcc(networkId, offer.id));
+        return 'dcc: accepting ${offer.fileName} from ${offer.peer}';
+      case 'list':
+        final lines = controller.dccFor(networkId).describeActive();
+        return lines.isEmpty ? 'dcc: no active transfers' : lines.join('\n');
+      case 'close':
+        final all = arguments.isEmpty || arguments.first == 'all';
+        final id = arguments.isEmpty ? '' : arguments.first;
+        final manager = controller.dccFor(networkId);
+        for (final transfer in manager.transfers.toList()) {
+          if (all || transfer.id == id) unawaited(manager.cancel(transfer.id));
+        }
+        return all ? 'dcc: cancelled every transfer' : 'dcc: cancelled $id';
+      default:
+        return 'usage: /dcc send|get|list|close';
+    }
+  }
 
   @override
   void debug(String script, String message) =>

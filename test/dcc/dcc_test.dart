@@ -63,7 +63,6 @@ class FakeListener implements DccListener {
 /// out two ends of the same pipe.
 class FakeNetwork {
   FakeChannel? _pending;
-  FakeChannel? _accepted;
 
   DccBinder binderFor({int port = 42000}) {
     return () async {
@@ -79,7 +78,6 @@ class FakeNetwork {
         final dialerEnd = FakeChannel(remotePort: port);
         pending.peer = dialerEnd;
         dialerEnd.peer = pending;
-        _accepted = dialerEnd;
         _pending = null;
         return dialerEnd;
       };

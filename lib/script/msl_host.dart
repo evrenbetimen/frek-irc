@@ -127,5 +127,9 @@ abstract class MslHost {
   bool writeScriptFile(String name, String text, {bool append = false, bool clear = false});
   List<String> listScriptFiles();
 
+  /// Drives DCC from scripts (`/dcc send|get|list|close`); returns feedback
+  /// to echo, or an empty string.
+  String dccCommand(String action, List<String> arguments) => '';
+
   void debug(String script, String message);
 }

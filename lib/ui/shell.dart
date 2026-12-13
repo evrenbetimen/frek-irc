@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frek_irc/state/app_controller.dart';
 import 'package:frek_irc/ui/chat_view.dart';
 import 'package:frek_irc/ui/palette.dart';
+import 'package:frek_irc/ui/preferences_page.dart';
 import 'package:frek_irc/ui/scripts_page.dart';
+import 'package:frek_irc/ui/transfers_page.dart';
 import 'package:frek_irc/ui/sidebar.dart';
 import 'package:frek_irc/ui/theme.dart';
 
@@ -26,6 +28,15 @@ class Shell extends ConsumerWidget {
         },
         const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true): () {
           showScriptsDialog(context, ref);
+        },
+        const SingleActivator(LogicalKeyboardKey.comma, meta: true): () {
+          showPreferencesDialog(context, ref);
+        },
+        const SingleActivator(LogicalKeyboardKey.comma, control: true): () {
+          showPreferencesDialog(context, ref);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyT, meta: true, shift: true): () {
+          showTransfersDialog(context, ref);
         },
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (ref.read(appControllerProvider).paletteOpen) {

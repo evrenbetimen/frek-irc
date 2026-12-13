@@ -1,6 +1,7 @@
 /// Domain models shared by the archive, the controller and the UI.
 library;
 
+import 'package:frek_irc/data/settings.dart';
 import 'package:frek_irc/irc/client.dart';
 import 'package:frek_irc/irc/events.dart';
 import 'package:frek_irc/irc/formatting.dart';
@@ -300,6 +301,43 @@ class Selection {
   int get hashCode => Object.hash(networkId, target.toLowerCase());
 }
 
+class TransferView {
+  const TransferView({
+    required this.networkId,
+    required this.id,
+    required this.direction,
+    required this.peer,
+    required this.fileName,
+    required this.path,
+    required this.size,
+    required this.transferred,
+    required this.state,
+    required this.speed,
+    required this.label,
+    this.error,
+  });
+
+  final String networkId;
+  final String id;
+
+  /// 'send' or 'receive'.
+  final String direction;
+  final String peer;
+  final String fileName;
+  final String path;
+  final int size;
+  final int transferred;
+
+  /// Offering, connecting, transferring, completed, failed, cancelled.
+  final String state;
+  final double speed;
+  final String label;
+  final String? error;
+
+  bool get active => state == 'offering' || state == 'connecting' || state == 'transferring';
+  double get progress => size <= 0 ? 0 : (transferred / size).clamp(0.0, 1.0);
+}
+
 class AppSnapshot {
   const AppSnapshot({
     this.networks = const [],
@@ -312,6 +350,8 @@ class AppSnapshot {
     this.searching = false,
     this.nickListVisible = true,
     this.recentActivity = const [],
+    this.transfers = const [],
+    this.settings,
   });
 
   final List<NetworkView> networks;
@@ -326,6 +366,12 @@ class AppSnapshot {
 
   /// Last archived chat lines, shown by the palette before a query is typed.
   final List<ChatMessage> recentActivity;
+
+  /// DCC transfers across every network, newest first.
+  final List<TransferView> transfers;
+
+  /// Media, DCC and notification preferences.
+  final AppSettings? settings;
 
   NetworkView? get selectedNetwork {
     final current = selection;

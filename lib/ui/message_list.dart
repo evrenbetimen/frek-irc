@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import 'package:frek_irc/data/models.dart';
 import 'package:frek_irc/state/app_controller.dart';
+import 'package:frek_irc/ui/message_media.dart';
 import 'package:frek_irc/ui/theme.dart';
 import 'package:frek_irc/ui/widgets/irc_text.dart';
 
@@ -129,6 +130,13 @@ class _MessageRowWidget extends StatelessWidget {
             onNickTap: onNickTap,
           ),
       },
+      if (message.kind == MessageKind.message ||
+          message.kind == MessageKind.notice ||
+          message.kind == MessageKind.action)
+        Padding(
+          padding: const EdgeInsets.only(left: 58),
+          child: MessageAttachments(text: message.text),
+        ),
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
   }

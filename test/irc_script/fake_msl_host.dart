@@ -165,6 +165,14 @@ class FakeMslHost implements MslHost {
   @override
   List<String> listScriptFiles() => files.keys.toList();
 
+  final List<String> dccRequests = <String>[];
+
+  @override
+  String dccCommand(String action, List<String> arguments) {
+    dccRequests.add('$action ${arguments.join(' ')}'.trim());
+    return '';
+  }
+
   @override
   void debug(String script, String message) {}
 }

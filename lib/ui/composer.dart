@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:frek_irc/data/models.dart';
 import 'package:frek_irc/irc/formatting.dart';
+import 'package:frek_irc/media/attachment_bridge.dart';
 import 'package:frek_irc/state/app_controller.dart';
 import 'package:frek_irc/ui/theme.dart';
 
@@ -23,12 +26,84 @@ class _ComposerState extends ConsumerState<Composer> {
   int _historyIndex = -1;
   String _draft = '';
   DateTime _lastSend = DateTime.fromMillisecondsSinceEpoch(0);
+  final AttachmentBridge _attachments = AttachmentBridge();
+  bool _uploading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _attachments.onDropped = (paths) {
+      unawaited(_uploadAll(paths));
+    };
+    _attachments.attach();
+  }
 
   @override
   void dispose() {
+    _attachments.dispose();
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  bool get _uploadsEnabled =>
+      ref.read(appControllerProvider).settings?.uploadsEnabled ?? false;
+
+  Future<void> _pickAndUpload() async {
+    final path = await _attachments.pickFile();
+    if (path == null || path.isEmpty) return;
+    await _upload(path);
+  }
+
+  Future<void> _pasteImage() async {
+    final path = await _attachments.clipboardImage();
+    if (path == null || path.isEmpty) {
+      _toast('No image on the clipboard');
+      return;
+    }
+    await _upload(path);
+  }
+
+  Future<void> _uploadAll(List<String> paths) async {
+    for (final path in paths) {
+      await _upload(path);
+    }
+  }
+
+  Future<void> _upload(String path) async {
+    if (!_uploadsEnabled) {
+      _toast('Uploads are off — set an endpoint in Preferences (⌘,)');
+      return;
+    }
+    setState(() => _uploading = true);
+    try {
+      final result = await ref.read(appControllerProvider.notifier).uploadFile(path);
+      final text = _controller.text;
+      final separator = text.isEmpty || text.endsWith(' ') ? '' : ' ';
+      _controller.value = TextEditingValue(
+        text: '$text$separator${result.url} ',
+        selection: TextSelection.collapsed(
+          offset: '$text$separator${result.url} '.length,
+        ),
+      );
+      _focusNode.requestFocus();
+    } catch (error) {
+      _toast('Upload failed: $error');
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message, style: FrekText.dim),
+        backgroundColor: FrekColors.surfaceHigh,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+      ),
+    );
   }
 
   @override
@@ -75,6 +150,9 @@ class _ComposerState extends ConsumerState<Composer> {
                   ),
                 ),
                 _Toolbar(
+                  uploading: _uploading,
+                  onAttach: _pickAndUpload,
+                  onPasteImage: _pasteImage,
                   onFormat: _wrap,
                   onColor: _insertColor,
                   disabled: !network.isConnected,
@@ -122,6 +200,11 @@ class _ComposerState extends ConsumerState<Composer> {
           return KeyEventResult.handled;
         }
       }
+    }
+
+    if (key == LogicalKeyboardKey.keyV && shift && meta) {
+      _pasteImage();
+      return KeyEventResult.handled;
     }
 
     if (key == LogicalKeyboardKey.tab) {
@@ -220,12 +303,18 @@ class _Toolbar extends StatelessWidget {
     required this.onColor,
     required this.disabled,
     required this.hint,
+    required this.uploading,
+    required this.onAttach,
+    required this.onPasteImage,
   });
 
   final ValueChanged<String> onFormat;
   final ValueChanged<int> onColor;
   final bool disabled;
   final String hint;
+  final bool uploading;
+  final VoidCallback onAttach;
+  final VoidCallback onPasteImage;
 
   static const List<int> _colors = <int>[4, 7, 8, 9, 10, 12, 2, 3, 6, 13, 14];
 
@@ -243,6 +332,40 @@ class _Toolbar extends StatelessWidget {
           _FormatButton(label: 'U', tooltip: 'Underline', underline: true, onTap: () => onFormat('\x1F')),
           _ColorButton(colors: _colors, onPick: onColor),
           _FormatButton(label: 'ab', tooltip: 'Monospace', mono: true, onTap: () => onFormat('\x11')),
+          const SizedBox(width: 4),
+          if (uploading)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(strokeWidth: 1.4, color: FrekColors.accent),
+              ),
+            )
+          else ...[
+            Tooltip(
+              message: 'Attach an image (or drop a file)',
+              child: InkResponse(
+                onTap: onAttach,
+                radius: 14,
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  child: Icon(Icons.image_outlined, size: 15, color: FrekColors.textTertiary),
+                ),
+              ),
+            ),
+            Tooltip(
+              message: 'Upload the clipboard image (⌘⇧V)',
+              child: InkResponse(
+                onTap: onPasteImage,
+                radius: 14,
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  child: Icon(Icons.content_paste_rounded, size: 14, color: FrekColors.textTertiary),
+                ),
+              ),
+            ),
+          ],
           const Spacer(),
           Text(
             disabled ? 'offline' : hint,
