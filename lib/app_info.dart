@@ -20,8 +20,8 @@ class AppInfo {
   static const String repository = 'https://github.com/evrenbetimen/frek-irc';
   static const String releases = 'https://github.com/evrenbetimen/frek-irc/releases';
 
-  static const String version = String.fromEnvironment('FREK_VERSION', defaultValue: '0.6.0');
-  static const int build = int.fromEnvironment('FREK_BUILD', defaultValue: 6);
+  static const String version = String.fromEnvironment('FREK_VERSION', defaultValue: '0.7.0');
+  static const int build = int.fromEnvironment('FREK_BUILD', defaultValue: 7);
   static const String gitSha = String.fromEnvironment('FREK_GIT_SHA', defaultValue: 'dev');
 
   static const String updateManifestUrl = String.fromEnvironment(

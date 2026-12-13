@@ -11,7 +11,6 @@ const _hair = FrekTokens.hairline;
 const _hairStrong = FrekTokens.hairlineStrong;
 
 const BorderSide _side = BorderSide(color: _hair, width: FrekTokens.hairlineWidth);
-const BorderSide _sideStrong = BorderSide(color: _hairStrong, width: FrekTokens.hairlineWidth);
 
 class MockNet {
   const MockNet(this.label, this.hue, {this.unread = false, this.mentions = 0, this.connected = true});
@@ -127,9 +126,7 @@ class MockRail extends StatelessWidget {
   }
 
   Widget _railHome() {
-    return Tooltip(
-      message: 'Frek IRC',
-      child: Container(
+    return Container(
         width: 40,
         height: 40,
         alignment: Alignment.center,
@@ -147,14 +144,11 @@ class MockRail extends StatelessWidget {
             letterSpacing: -0.3,
           ),
         ),
-      ),
     );
   }
 
   Widget _railAction(IconData icon, String label) {
-    return Tooltip(
-      message: label,
-      child: Container(
+    return Container(
         width: 40,
         height: 40,
         alignment: Alignment.center,
@@ -163,8 +157,7 @@ class MockRail extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: _hair, width: FrekTokens.hairlineWidth),
         ),
-        child: Icon(icon, size: 18, color: FrekTokens.textSecondary),
-      ),
+      child: Icon(icon, size: 18, color: FrekTokens.textSecondary),
     );
   }
 }
@@ -334,10 +327,16 @@ class MockChannelColumn extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: FrekTokens.space6),
               children: [
                 _section('CHANNELS', count: channels.length),
-                for (final channel in channels) _row(channel, Icons.tag_rounded),
+                if (channels.isEmpty)
+                  _emptyHint('Press ⌘K to join a channel')
+                else
+                  for (final channel in channels) _row(channel, Icons.tag_rounded),
                 const SizedBox(height: FrekTokens.space5),
                 _section('THREADS', count: threads.length),
-                for (final thread in threads) _row(thread, Icons.forum_outlined),
+                if (threads.isEmpty)
+                  _emptyHint('Replies you start appear here')
+                else
+                  for (final thread in threads) _row(thread, Icons.forum_outlined),
                 const SizedBox(height: FrekTokens.space5),
                 _section('SCRIPT WINDOWS', count: scripts.length),
                 for (final script in scripts) _row(script, Icons.code_rounded),
@@ -409,7 +408,7 @@ class MockChannelColumn extends StatelessWidget {
               style: FrekType.meta.copyWith(fontSize: 12, color: FrekTokens.textTertiary),
             ),
           ),
-          _kbd('⌘K'),
+          _Kbd('⌘K'),
         ],
       ),
     );
@@ -431,6 +430,21 @@ class MockChannelColumn extends StatelessWidget {
           const SizedBox(width: FrekTokens.space2),
           Text('$count', style: FrekType.meta.copyWith(fontSize: 10.5, color: FrekTokens.textTertiary)),
         ],
+      ),
+    );
+  }
+
+  Widget _emptyHint(String text) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        FrekTokens.space5 + 16,
+        FrekTokens.space1,
+        FrekTokens.space5,
+        FrekTokens.space2,
+      ),
+      child: Text(
+        text,
+        style: FrekType.meta.copyWith(fontSize: 11, color: FrekTokens.textTertiary),
       ),
     );
   }
@@ -526,8 +540,8 @@ class MockChannelColumn extends StatelessWidget {
   }
 }
 
-class _kbd extends StatelessWidget {
-  const _kbd(this.label);
+class _Kbd extends StatelessWidget {
+  const _Kbd(this.label);
 
   final String label;
 
@@ -891,12 +905,9 @@ class MockMessageRow extends StatelessWidget {
   }
 
   Widget _hoverAction(IconData icon, String label) {
-    return Tooltip(
-      message: label,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: Icon(icon, size: 15, color: FrekTokens.textSecondary),
-      ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Icon(icon, size: 15, color: FrekTokens.textSecondary),
     );
   }
 
@@ -1096,17 +1107,136 @@ class MockThreadPane extends StatelessWidget {
                 const SizedBox(width: FrekTokens.space3),
                 Text('3 replies', style: FrekType.meta),
                 const Spacer(),
+                Icon(Icons.more_horiz_rounded, size: 16, color: FrekTokens.textTertiary),
+                const SizedBox(width: FrekTokens.space5),
                 Icon(Icons.close_rounded, size: 16, color: FrekTokens.textTertiary),
               ],
             ),
           ),
-          const Expanded(child: SizedBox()),
-          Container(
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(
+                FrekTokens.space5,
+                FrekTokens.space5,
+                FrekTokens.space5,
+                0,
+              ),
+              children: [
+                // The root never scrolls out of the thread: it is pinned above
+                // the replies, separated by a hairline rather than a card.
+                _threadRoot(),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: FrekTokens.space4),
+                  child: Row(
+                    children: [
+                      Text('3 REPLIES', style: FrekType.caption.copyWith(fontSize: 10)),
+                      const SizedBox(width: FrekTokens.space4),
+                      const Expanded(child: Divider(height: 1)),
+                    ],
+                  ),
+                ),
+                _threadReply('mira', '09:11', 'Same for me — a modal would have lost my place in the log.'),
+                _threadReply('koray', '09:13', 'The pane is 340px, so the channel keeps most of its width.'),
+                _threadReply('evren', '09:15', 'And Esc closes the pane before it touches the draft.', self: true),
+              ],
+            ),
+          ),
+          Padding(
             padding: const EdgeInsets.all(FrekTokens.space4),
-            decoration: const BoxDecoration(border: Border(top: _side)),
-            child: Text(
-              'Reply in thread',
-              style: FrekType.body.copyWith(fontSize: 12.5, color: FrekTokens.textTertiary),
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: FrekTokens.space4,
+                vertical: FrekTokens.space3,
+              ),
+              decoration: BoxDecoration(
+                color: FrekTokens.raised,
+                borderRadius: BorderRadius.circular(FrekTokens.radiusControl),
+                border: Border.all(color: _hair, width: FrekTokens.hairlineWidth),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Reply in thread',
+                      style: FrekType.body.copyWith(fontSize: 12.5, color: FrekTokens.textTertiary),
+                    ),
+                  ),
+                  Icon(Icons.send_rounded, size: 15, color: FrekTokens.accent),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _threadRoot() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _Avatar(nick: 'ada', size: 28),
+        const SizedBox(width: FrekTokens.space4),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    'ada',
+                    style: FrekType.label.copyWith(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: _hue('ada'),
+                    ),
+                  ),
+                  const SizedBox(width: FrekTokens.space3),
+                  Text('09:04', style: FrekType.timestamp.copyWith(fontSize: 10.5)),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                'threads should feel like a side conversation, not a modal detour',
+                style: FrekType.body.copyWith(fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _threadReply(String nick, String time, String text, {bool self = false}) {
+    final colour = self ? FrekTokens.accent : _hue(nick);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: FrekTokens.space5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _Avatar(nick: nick, size: 24, hue: colour),
+          const SizedBox(width: FrekTokens.space4),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      nick,
+                      style: FrekType.label.copyWith(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: colour,
+                      ),
+                    ),
+                    const SizedBox(width: FrekTokens.space3),
+                    Text(time, style: FrekType.timestamp.copyWith(fontSize: 10)),
+                  ],
+                ),
+                const SizedBox(height: 1),
+                Text(text, style: FrekType.body.copyWith(fontSize: 12.5)),
+              ],
             ),
           ),
         ],
@@ -1159,7 +1289,7 @@ class MockPalette extends StatelessWidget {
                     margin: const EdgeInsets.only(left: 1),
                   ),
                   const Spacer(),
-                  const _kbd('esc'),
+                  const _Kbd('esc'),
                 ],
               ),
             ),
@@ -1239,7 +1369,7 @@ class MockPalette extends StatelessWidget {
             ],
           ),
           const Spacer(),
-          if (selected) Text('⏎', style: FrekType.meta.copyWith(fontSize: 11)),
+          if (selected) const _Kbd('⏎'),
         ],
       ),
     );
@@ -1248,7 +1378,7 @@ class MockPalette extends StatelessWidget {
   Widget _hint(String key, String label) {
     return Row(
       children: [
-        _kbd(key),
+        _Kbd(key),
         const SizedBox(width: 5),
         Text(label, style: FrekType.meta.copyWith(fontSize: 10.5)),
       ],
@@ -1462,7 +1592,10 @@ class _EmptyState extends StatelessWidget {
   Widget _tip(String key, String label) {
     return Row(
       children: [
-        SizedBox(width: 52, child: _kbd(key)),
+        SizedBox(
+          width: 64,
+          child: Align(alignment: Alignment.centerLeft, child: _Kbd(key)),
+        ),
         const SizedBox(width: FrekTokens.space4),
         Text(label, style: FrekType.meta.copyWith(fontSize: 11.5, color: FrekTokens.textSecondary)),
       ],
@@ -1515,7 +1648,7 @@ class BusyChannelScreen extends StatelessWidget {
               MockMessageRow(MockMessage(
                 nick: 'mira',
                 time: '09:11',
-                replyTo: 'ada⁩: the phase 6 PR is green on all three runners',
+                replyTo: 'ada: the phase 6 PR is green on all three runners',
                 lines: ['nice. did the linux job need anything beyond gtk and libsecret?'],
               )),
               MockMessageRow(MockMessage(
@@ -1559,6 +1692,8 @@ class ThreadAndMembersScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MockScene(
+      width: 1320,
+      height: 820,
       child: Row(
         children: [
           const MockRail(networks: _networks, selected: 0),
@@ -1641,7 +1776,7 @@ class PaletteScreen extends StatelessWidget {
             ],
           ),
           Positioned.fill(
-            child: Container(color: const Color(0xCC06080A)),
+            child: Container(color: const Color(0xB306080A)),
           ),
           Align(
             alignment: const Alignment(0, -0.35),
@@ -1675,9 +1810,9 @@ class CompactScreen extends StatelessWidget {
               children: [
                 Icon(Icons.menu_rounded, size: 20, color: FrekTokens.textSecondary),
                 const SizedBox(width: FrekTokens.space4),
-                Icon(Icons.tag_rounded, size: 16, color: FrekTokens.textTertiary),
-                const SizedBox(width: FrekTokens.space2),
-                Text('#frek-irc', style: FrekType.subtitle.copyWith(fontSize: 14.5)),
+                Icon(Icons.tag_rounded, size: 15, color: FrekTokens.textTertiary),
+                const SizedBox(width: FrekTokens.space3),
+                Text('frek-irc', style: FrekType.subtitle.copyWith(fontSize: 14.5)),
                 const Spacer(),
                 Icon(Icons.people_outline_rounded, size: 18, color: FrekTokens.textSecondary),
                 const SizedBox(width: FrekTokens.space5),
@@ -1698,7 +1833,7 @@ class CompactScreen extends StatelessWidget {
                 MockMessageRow(MockMessage(
                   nick: 'mira',
                   time: '09:11',
-                  replyTo: 'ada⁩: the phase 6 PR is green on all three runners',
+                  replyTo: 'ada: the phase 6 PR is green on all three runners',
                   lines: ['nice. did the linux job need anything beyond gtk and libsecret?'],
                 )),
                 MockUnreadBoundary(),
@@ -1706,6 +1841,17 @@ class CompactScreen extends StatelessWidget {
                   nick: 'jules',
                   time: '09:16',
                   lines: ['keep the log dense — anything airier loses the thread of a conversation'],
+                )),
+                MockMessageRow(MockMessage(
+                  nick: 'ada',
+                  time: '09:17',
+                  grouped: true,
+                  lines: ['and the drawer keeps the unread badges visible when it is closed'],
+                )),
+                MockMessageRow(MockMessage(
+                  nick: 'mira',
+                  time: '09:18',
+                  lines: ['the composer grows to four lines, then scrolls'],
                 )),
                 MockMessageRow(MockMessage(
                   nick: 'evren',

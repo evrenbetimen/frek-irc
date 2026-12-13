@@ -1,5 +1,3 @@
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
 
 /// The Phase 7 design system.
@@ -40,7 +38,10 @@ class FrekTokens {
   // ------------------------------------------------------------------- text
   static const Color text = Color(0xFFECEEF2);
   static const Color textSecondary = Color(0xFFA0A8B4);
-  static const Color textTertiary = Color(0xFF6E7783);
+  /// Timestamps, section counters and empty-state hints. #7C8592 rather than a
+  /// darker grey because it has to clear AA (4.5:1) on all three surface steps:
+  /// 5.2 on canvas, 4.9 on raised, 4.6 on overlay.
+  static const Color textTertiary = Color(0xFF7C8592);
 
   /// Text that only ever appears on an accent fill.
   static const Color accentInk = Color(0xFF062824);

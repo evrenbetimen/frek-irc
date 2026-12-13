@@ -1,8 +1,6 @@
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -12,41 +10,34 @@ import 'mocks.dart';
 
 /// Renders the Phase 7 mocks to PNG.
 ///
-///     flutter test tool/design/render_mocks.dart
+///     flutter test tool/design/render_mocks.dart --update-goldens
 ///
-/// Output goes to `build/design/`. These are screenshots of the real widget
-/// tree with the system UI font loaded, not drawings, so what is approved here
-/// is what the implementer has to hit.
+/// The images land in `tool/design/goldens/`. They are screenshots of the real
+/// widget tree with the system UI font loaded, not drawings, so what is approved
+/// here is what the implementer has to hit. Nothing in CI compares them: they
+/// are design artefacts, not regression tests.
 void main() {
-  const outDir = 'build/design';
   const scale = 2.0;
 
   setUpAll(() async {
-    Directory(outDir).createSync(recursive: true);
     await _loadSystemFonts();
   });
 
-  final screens = <String, Widget Function()>{
-    '17-cold-start': () => const ColdStartScreen(),
-    '18-busy-channel': () => const BusyChannelScreen(),
-    '19-thread-and-members': () => const ThreadAndMembersScreen(),
-    '20-palette': () => const PaletteScreen(),
-    '21-compact-390': () => const CompactScreen(),
+  final screens = <String, ({Widget scene, Size size})>{
+    '17-cold-start': (scene: const ColdStartScreen(), size: const Size(1180, 760)),
+    '18-busy-channel': (scene: const BusyChannelScreen(), size: const Size(1180, 760)),
+    '19-thread-and-members': (scene: const ThreadAndMembersScreen(), size: const Size(1320, 820)),
+    '20-palette': (scene: const PaletteScreen(), size: const Size(1180, 760)),
+    '21-compact-390': (scene: const CompactScreen(), size: const Size(390, 844)),
   };
 
   for (final entry in screens.entries) {
     testWidgets('renders ${entry.key}', (tester) async {
+      final size = entry.value.size;
       tester.view.devicePixelRatio = scale;
-      tester.view.physicalSize = const Size(1180, 760) * scale;
+      tester.view.physicalSize = size * scale;
       addTearDown(tester.view.reset);
 
-      final widget = entry.value();
-      final size = widget is MockScene ? Size(widget.width, widget.height) : const Size(1180, 760);
-      tester.view.physicalSize = size * scale;
-
-      // MaterialApp, not a bare Theme: tooltips need an Overlay and text needs a
-      // Directionality, and a mock that cannot show its own affordances is not
-      // a mock of the shipped screen.
       await tester.pumpWidget(
         MaterialApp(
           debugShowCheckedModeBanner: false,
@@ -54,43 +45,45 @@ void main() {
           home: Center(
             child: RepaintBoundary(
               key: const ValueKey('shot'),
-              child: SizedBox.fromSize(size: size, child: widget),
+              child: SizedBox.fromSize(size: size, child: entry.value.scene),
             ),
           ),
         ),
       );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(milliseconds: 300));
 
-      await _writePng(tester, '${entry.key}.png', outDir, scale);
+      await expectLater(
+        find.byKey(const ValueKey('shot')),
+        matchesGoldenFile('goldens/${entry.key}.png'),
+      );
     });
   }
-}
-
-Future<void> _writePng(WidgetTester tester, String name, String dir, double scale) async {
-  final boundary = tester.renderObject<RenderRepaintBoundary>(
-    find.byKey(const ValueKey('shot')),
-  );
-  final image = await boundary.toImage(pixelRatio: scale);
-  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-  File('$dir/$name').writeAsBytesSync(bytes!.buffer.asUint8List());
-  // ignore: avoid_print
-  print('wrote $dir/$name (${image.width}x${image.height})');
 }
 
 /// The widget test binding ships only Ahem; the mocks are judged on type, so the
 /// real SF faces have to be on the engine before anything renders.
 Future<void> _loadSystemFonts() async {
-  const paths = <String>[
-    '/System/Library/Fonts/SFNS.ttf',
-    '/System/Library/Fonts/SFNSMono.ttf',
-  ];
-  for (final path in paths) {
+  const faces = <String, String>{
+    '/System/Library/Fonts/SFNS.ttf': '.AppleSystemUIFont',
+    '/System/Library/Fonts/SFNSMono.ttf': 'SF Mono',
+    // The test bundle carries no icon font, so every Icon would paint as tofu.
+    '{FLUTTER}/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf': 'MaterialIcons',
+  };
+  for (final face in faces.entries) {
+    final path = face.key.replaceFirst('{FLUTTER}', _flutterRoot());
     final file = File(path);
-    if (!file.existsSync()) continue;
-    final bytes = file.readAsBytesSync();
-    final loader = FontLoader(path.contains('Mono') ? 'SF Mono' : '.AppleSystemUIFont')
-      ..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
+    if (!file.existsSync()) {
+      throw StateError('missing font $path — the mocks cannot be judged without it');
+    }
+    final loader = FontLoader(face.value)
+      ..addFont(Future<ByteData>.value(ByteData.sublistView(file.readAsBytesSync())));
     await loader.load();
   }
+}
+
+String _flutterRoot() {
+  final fromEnv = Platform.environment['FLUTTER_ROOT'];
+  if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
+  final fromSdk = Platform.resolvedExecutable.split('/bin/cache/').first;
+  return fromSdk;
 }
