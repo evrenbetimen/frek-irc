@@ -33,11 +33,17 @@ class FakeMslHost implements MslHost {
     '#frek-irc': '+nt',
   };
 
+  @override
   String myNick = 'frek';
+  @override
   String networkName = 'Libera.Chat';
+  @override
   String serverName = 'irc.libera.chat';
+  @override
   int serverPort = 6697;
+  @override
   String? activeWindow = '#frek-irc';
+  @override
   bool activeWindowIsChannel = true;
 
   List<String> get chatLines => messages;
