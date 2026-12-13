@@ -2,6 +2,7 @@
 library;
 
 import 'msl_context.dart';
+import 'msl_gui_commands.dart';
 import 'msl_host.dart';
 import 'msl_identifiers.dart';
 
@@ -90,11 +91,58 @@ class MslCommands {
           host.sendRaw('INVITE ${parts[0]} ${parts[1]}');
         }
       case 'echo':
-        host.echo(_stripEchoFlags(rest), window: _echoWindow(rest, ctx));
+        final body = _stripEchoFlags(rest);
+        if (!MslGuiCommands.echoToWindow(host, body)) {
+          host.echo(body, window: _echoWindow(rest, ctx));
+        }
       case 'clear':
-        host.clearWindow(rest.isEmpty ? ctx.chan : rest);
+        final target = rest.isEmpty ? ctx.chan : rest;
+        final window = target == null ? null : host.scriptWindow(target);
+        if (window != null) {
+          window.clear();
+          host.scriptWindowChanged(window);
+        } else {
+          host.clearWindow(target);
+        }
       case 'close':
-        host.closeWindow(rest.isEmpty ? ctx.chan : rest);
+        final target = rest.isEmpty ? ctx.chan : rest;
+        final window = target == null ? null : host.scriptWindow(target);
+        if (window != null) {
+          host.closeScriptWindow(window.name);
+        } else {
+          host.closeWindow(target);
+        }
+      case 'window':
+        MslGuiCommands.window(host, rest, ctx);
+      case 'aline':
+        MslGuiCommands.addLine(host, rest, ctx);
+      case 'iline':
+        MslGuiCommands.insertLine(host, rest, ctx);
+      case 'rline':
+        MslGuiCommands.replaceLine(host, rest, ctx);
+      case 'dline':
+        MslGuiCommands.deleteLine(host, rest, ctx);
+      case 'sline':
+        MslGuiCommands.selectLine(host, rest, ctx);
+      case 'dialog':
+        MslGuiCommands.dialog(host, rest, ctx);
+      case 'did':
+        MslGuiCommands.did(host, rest, ctx);
+      case 'sockopen':
+      case 'sockwrite':
+      case 'sockclose':
+      case 'socklisten':
+      case 'sockaccept':
+      case 'socklist':
+        MslGuiCommands.sock(host, name, rest, ctx);
+      case 'sockread':
+        // The destination is a variable name, so it must not be expanded.
+        MslGuiCommands.sock(host, name, restRaw, ctx);
+      case 'tabcomplete':
+        host.echo(
+          MslGuiCommands.tabCandidates(host, ctx).join(' '),
+          window: ctx.chan,
+        );
       case 'set':
         _set(ctx, restRaw);
       case 'unset':
@@ -152,7 +200,9 @@ class MslCommands {
           'Commands: /say /msg /notice /me /join /part /hop /kick /mode /topic /nick '
           '/away /quit /echo /amsg /ame /query /close /clear /invite /whois /ctcp '
           '/set /unset /inc /dec /var /unsetall /if /while /goto /halt /haltdef '
-          '/return /timer /write /read /filter',
+          '/return /timer /write /read /filter /window /aline /iline /rline /dline '
+          '/sline /dialog /did /sockopen /sockwrite /sockread /sockclose /socklisten '
+          '/sockaccept /socklist /tabcomplete',
           window: ctx.chan,
         );
       default:

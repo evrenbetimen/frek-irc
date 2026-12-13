@@ -18,8 +18,10 @@ directory in `script-files/`.
 - [x] `;` comment lines and `,` line continuation
 - [x] `{ }` nesting, `|` command separator (pipes inside parentheses are safe)
 - [x] Bare lines outside any section run once as an `on START` block
-- [x] `menu` and `dialog` sections are parsed and ignored
-- [ ] Popups, dialogs, custom windows (`/window`), `ON TAB`
+- [x] `dialog name { … }` tables are parsed into controls (see Dialogs)
+- [x] Custom windows (`/window`, `/aline` …) and `on TABCOMPLETE`
+- [ ] Popup `menu` sections (parsed and ignored), `$style`-driven menus
+- [ ] Picture windows, MDI children, DLLs — never, by design
 
 ## Events
 
@@ -40,6 +42,13 @@ directory in `script-files/`.
 | `DISCONNECT` | no fields |
 | `START` | runs when scripts are loaded |
 | `OPEN` | a channel you joined |
+| `TABCOMPLETE` | `$1` is the word being completed, `$2` the window |
+| `DIALOG` | `$1` is the control id, `$2` the dialog name; the header is `on *:DIALOG:<name>:<sclick\|edit\|init\|close>` |
+| `SOCKOPEN` | `$1` is the remote, `$2` the socket name (from the header) |
+| `SOCKREAD` | `$1` is the line that arrived; read it with `/sockread %var` |
+| `SOCKWRITE` | `$1` is what the script just wrote |
+| `SOCKCLOSE` | `$1` is why the socket closed |
+| `SOCKLISTEN` | `$1` is the peer address, `$2` the listening port |
 
 - [x] All of the above
 - [x] `*`, `?` wildcards in matchtext and channel, comma lists (`#a,#b`)
@@ -48,6 +57,8 @@ directory in `script-files/`.
 - [x] `/halt` stops later blocks for the same event, `/haltdef` stops Frek's own
       default (for `INPUT`, the message is not sent)
 - [x] `^`-prefixed events parse and run in the same order
+- [x] `SOCKOPEN`, `SOCKREAD`, `SOCKWRITE`, `SOCKCLOSE`, `SOCKLISTEN`
+- [x] `DIALOG` with the four sub-events above
 - [ ] `ON SNOTICE`, `ON WALLOPS`, `ON CTCP`, `ON *` catch-all levels beyond
       level 1 (levels other than `1` and `*` never fire)
 - [ ] Numeric events (`ON 001`) and raw `RAW` events
@@ -72,7 +83,12 @@ directory in `script-files/`.
 - [x] `/timer name count seconds command`, `/timer name off`, `/timers`
 - [x] `/write [-a|-c] file text`, `/filter` (plain text files in the script folder)
 - [x] Calling your own aliases as commands, with `$1-` parameters
-- [ ] `/dcc`, `/sock*`, `/dll`, `/run`, `/play`, `/load`, `/dialog`
+- [x] `/window`, `/aline`, `/iline`, `/rline`, `/dline`, `/sline`
+- [x] `/dialog -l|-m|-d|-t|-c`, `did -a|-b|-c|-d|-e|-i|-k|-n|-r|-s|-t|-x|-z`
+- [x] `/sockopen`, `/sockwrite`, `/sockread`, `/sockclose`, `/socklisten`,
+      `/sockaccept`, `/socklist`, `/tabcomplete`
+- [ ] `/dll`, `/run`, `/play`, `/load`, `/./` dot commands
+- [ ] `/dialog -o|-w|-s|-f|-age` and `did -g|-h|-j|-l|-m|-o|-u|-v|-y` switches
 - [ ] `/timer` with `-o`/`-r` flags and fractional intervals of sub-second size
 - [ ] `$nick()`-style address book, `/ignore`, `/auto-join` groups
 
@@ -103,8 +119,70 @@ directory in `script-files/`.
 - [x] Files: `$read(file[,N])` inside the script folder
 - [x] Formatting: `$color(n)`, `$style(n)`
 - [x] Unknown identifiers expand to `$null` and log one warning per name
-- [ ] `$input`, `$dialog`, `$window`, `$sock`, `$dll`, `$md5`/`$sha1`,
-      `$mp3`, `$insong`, `$findfile`, `$mircdir`, `$scriptline`
+- [x] Windows: `$window()`, `$window(name)` and `.title .type .lines .x .y .w .h
+      .lb .listbox .editbox .hidden .minimized .state .sel .seltext .edit .nick
+      .lbtext .wid .cid`
+- [x] Dialogs: `$dialog()`, `$dialog(name)` and `.title .table .x .y .w .h .modal
+      .active .focus`; `$did(dialog,id)` and `.text .lines .state .checked .sel
+      .selstart .selend .seltext .list .enabled`; `$didname(dialog,id)`
+- [x] Standard buttons: `$ok`, `$cancel`, `$close`, `$okcancel`, `$yesno`,
+      `$yesnocancel`, `$retrycancel`, `$abortretryignore`
+- [x] Sockets: `$sock(name)` and `.sent .rcvd .status .port .ip .binary .listen`,
+      `$sock(0)`, `$sockname`, `$sockbr`
+- [ ] `$input`, `$dll`, `$md5`/`$sha1`, `$mp3`, `$insong`, `$findfile`,
+      `$mircdir`, `$scriptline`, `$dialog().ok`/`.cancel` result values
+
+## Custom windows
+
+`/window` opens a panel inside the workspace, listed under **Script windows** in
+the sidebar and rendered in the main pane when selected.
+
+- [x] `-l` listbox (default) and `-e` editbox, `-h` hidden, `-z` minimized,
+      `-o` open and focus, `-c` close, `-t` (accepted, no title-bar analogue)
+- [x] `-k<nick>` association, `[x y w h]` geometry and a title string
+- [x] `/aline`, `/iline`, `/rline`, `/dline`, `/sline`, `/echo @win text`,
+      `/clear @win`, `/close @win`
+- [x] `on *:INPUT:@win:` fires when the person presses Enter in an editbox
+- [ ] Toolbars, switchbars, listbox icons and per-line colours are dropped: the
+      line text is kept as-is
+
+## Dialogs
+
+A `dialog` block becomes a real panel: the layout is read from the block's own
+geometry, with one dialog base unit drawn as 0.75 logical pixels
+(`kMslDialogUnit`) so a table tuned on mIRC keeps mIRC-like proportions. Geometry
+and the in-dialog type scale together, and a panel grows when a label needs more
+room than the block declared, so text is never clipped to an initialism.
+
+- [x] Parsed controls: `text`, `edit`, `editbox`/`multiedit`, `button`, `check`,
+      `radio`, `list`, `combo`, `box`, `tab`, `icon`, `link`, `progress`,
+      `scroll` (rendered empty)
+- [x] `title`, `size`, `option dbu|pixels` (both accepted; coordinates are dbu)
+- [x] `/dialog -l` loads a table from the loaded scripts, `-m` shows it,
+      `-d` marks it modal, `-t` retitles, `-c` closes
+- [x] `did` switches `-a -b -c -d -e -i -k -n -r -s -t -x -z`
+- [x] `on *:DIALOG:<name>:<sclick|edit|init|close>` with `$1` = control id
+- [x] The common button constants expand as labels
+- [ ] Tab-page switching, `menu` sections, drag/drop on lists, `$dialog().ok`
+- Modal dialogs never block the interpreter: the script keeps running, the
+  dialog cannot be dismissed by clicking outside it, and after two minutes it is
+  closed for you and the reason is logged.
+
+## Sockets
+
+Network access is gated twice: **Preferences › Scripts › Allow scripts to open
+network connections** is off by default, and each script asks once per session
+before its first socket. Both answers are visible in Preferences, which also
+lists every open socket with a kill button.
+
+- [x] `/sockopen [-e] <name> <host> <port>` — TCP only, with a 15 s connect timeout
+- [x] `/sockwrite [-n] <name> <text>`, `/sockread [<name>] %var` (and `&bin` for
+      binary sockets), `/sockclose <name>`, `/socklist`
+- [x] `/socklisten <name> <port>` binds `127.0.0.1`, `/sockaccept <name>` serves
+      the next queued connection
+- [x] A handler that does not call `/sockread` stops the event pump instead of
+      spinning
+- [ ] UDP (`/sockudp`), the `file://` protocol, TLS on script sockets, proxies
 
 ## Sandbox
 
@@ -132,3 +210,7 @@ budget, and a crash inside a script is caught and logged instead of propagating.
 - Variables and aliases are per-run/per-network rather than stored in `mirc.ini`.
 - Timers stop when the app quits or scripts reload.
 - `$read` and `/write` only see `script-files/` next to the archive database.
+- Modal dialogs do not suspend the script: there is no blocking `$dialog()` wait,
+  and a modal left open for two minutes is closed with a logged warning.
+- Script sockets are TCP only, bound to loopback when listening, and every
+  permission answer is per session — restarting the app asks again.

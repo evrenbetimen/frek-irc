@@ -4,6 +4,9 @@
 /// host, which is what keeps scripts sandboxed.
 library;
 
+import 'msl_gui.dart';
+import 'msl_sockets.dart';
+
 class MslEvent {
   const MslEvent({
     required this.name,
@@ -132,4 +135,72 @@ abstract class MslHost {
   String dccCommand(String action, List<String> arguments) => '';
 
   void debug(String script, String message);
+
+  // ---------------------------------------------------------------------------
+  // Custom windows (`/window`, `/aline`, `$window`). Hosts that cannot render
+  // them fall back to echoing into the active window.
+  // ---------------------------------------------------------------------------
+
+  List<MslScriptWindow> scriptWindows() => const <MslScriptWindow>[];
+
+  MslScriptWindow? scriptWindow(String name) => null;
+
+  /// Creates (or returns) a window. Null means "not supported here".
+  MslScriptWindow? createScriptWindow({
+    required String name,
+    required MslWindowKind kind,
+    String? title,
+    bool hidden = false,
+    bool minimized = false,
+    String? associated,
+    int? x,
+    int? y,
+    int? w,
+    int? h,
+    String scriptId = '',
+    String scriptName = 'script',
+  }) =>
+      null;
+
+  /// Called after every mutation so the UI can repaint.
+  void scriptWindowChanged(MslScriptWindow window) {}
+
+  void closeScriptWindow(String name) {}
+
+  String? get activeScriptWindow => null;
+
+  void activateScriptWindow(String name) {}
+
+  // ---------------------------------------------------------------------------
+  // Dialogs (`/dialog`, `did`, `$dialog`, `$did`).
+  // ---------------------------------------------------------------------------
+
+  bool loadDialogTable(String table) => false;
+
+  List<String> dialogTables() => const <String>[];
+
+  List<MslDialogInstance> openDialogs() => const <MslDialogInstance>[];
+
+  MslDialogInstance? openDialogInstance(String name) => null;
+
+  /// Shows a dialog built from a loaded table. Null means the table is unknown.
+  MslDialogInstance? showDialogInstance({
+    required String table,
+    String? asName,
+    bool modal = false,
+    String scriptId = '',
+    String scriptName = 'script',
+  }) =>
+      null;
+
+  void dialogChanged(MslDialogInstance dialog) {}
+
+  void closeDialogInstance(String name) {}
+
+  // ---------------------------------------------------------------------------
+  // Script sockets (`/sockopen`, `on SOCKREAD`). Off unless the person allows
+  // scripts to open connections.
+  // ---------------------------------------------------------------------------
+
+  MslSocketManager? get scriptSockets => null;
 }

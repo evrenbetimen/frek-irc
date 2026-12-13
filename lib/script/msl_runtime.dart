@@ -215,6 +215,20 @@ class MslRuntime {
       case 'INPUT':
         // `$1-` is the message text, exactly like mIRC.
         return words(event.text);
+      case 'TABCOMPLETE':
+        return <String>[event.text, event.channel ?? event.target ?? ''];
+      case 'DIALOG':
+        // `$1` is the control id, `$2` the dialog name.
+        return <String>[
+          event.fields['id'] ?? '',
+          event.channel ?? event.target ?? '',
+        ];
+      case 'SOCKOPEN':
+      case 'SOCKREAD':
+      case 'SOCKWRITE':
+      case 'SOCKCLOSE':
+      case 'SOCKLISTEN':
+        return <String>[event.text, event.channel ?? event.target ?? ''];
       case 'JOIN':
         return <String>[event.channel ?? event.text];
       case 'PART':
@@ -240,6 +254,36 @@ class MslRuntime {
       default:
         return words(event.text);
     }
+  }
+
+  /// Runs the TABCOMPLETE handlers for [event] and returns whatever the script
+  /// passed to `/return`, or null when no handler exists.
+  String? tabComplete(MslEvent event) {
+    final matching = _events.where((def) => _matches(def, event)).toList(growable: false);
+    if (matching.isEmpty) return null;
+    for (final def in matching) {
+      final ctx = MslContext(
+        runtime: this,
+        event: event,
+        params: _paramsFor(event),
+        channel: event.channel,
+        scriptId: def.scriptId,
+        scriptName: def.scriptName,
+      );
+      try {
+        _runBody(def.body, ctx);
+      } on MslReturn catch (value) {
+        return value.value;
+      } on MslHalt {
+        return null;
+      } on MslBudgetExceeded catch (error) {
+        log.add(MslLogLevel.error, def.scriptName, '${error.message} — tab completion');
+        return null;
+      } catch (error) {
+        log.add(MslLogLevel.error, def.scriptName, 'error in ${def.describe}: $error');
+      }
+    }
+    return null;
   }
 
   // ---------------------------------------------------------------------------

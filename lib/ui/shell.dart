@@ -8,6 +8,7 @@ import 'package:frek_irc/ui/palette.dart';
 import 'package:frek_irc/ui/preferences_page.dart';
 import 'package:frek_irc/ui/scripts_page.dart';
 import 'package:frek_irc/ui/transfers_page.dart';
+import 'package:frek_irc/ui/script_dialog_host.dart';
 import 'package:frek_irc/ui/sidebar.dart';
 import 'package:frek_irc/ui/welcome_view.dart';
 import 'package:frek_irc/ui/theme.dart';
@@ -91,6 +92,7 @@ class Shell extends ConsumerWidget {
                       ],
                     ),
                   if (state.paletteOpen) PaletteOverlay(compact: compact),
+                  const ScriptSurfaceLayer(),
                 ],
               ),
             );

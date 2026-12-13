@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:intl/intl.dart';
 
 import 'msl_context.dart';
+import 'msl_gui.dart';
 import 'msl_host.dart';
 
 class MslValues {
@@ -318,6 +319,29 @@ class MslIdentifiers {
       case 'rand':
       case 'r':
         base = _rand(args);
+      case 'window':
+        base = _windowId(host, args);
+      case 'dialog':
+        base = _dialogId(host, args);
+      case 'did':
+        base = _didValue(host, args);
+      case 'didname':
+        base = _didName(host, args);
+      case 'sock':
+        base = _sockId(host, args);
+      case 'sockname':
+        base = ctx.event?.channel ?? ctx.variable('sockname');
+      case 'sockbr':
+        base = '${host.scriptSockets?.pendingBytes(ctx.variable('sockname')) ?? 0}';
+      case 'ok':
+      case 'cancel':
+      case 'close':
+      case 'okcancel':
+      case 'yesno':
+      case 'yesnocancel':
+      case 'retrycancel':
+      case 'abortretryignore':
+        base = (kMslStandardButtons['\$$name'] ?? const <String>[]).join(', ');
       case 'read':
         base = host.readScriptFile(arg(0), line: args.length > 1 ? _readLine(arg(1)) : null) ?? '';
       case 'null':
@@ -367,7 +391,7 @@ class MslIdentifiers {
     // Property access, e.g. `$chan(1).topic`.
     var result = base;
     for (final property in properties) {
-      result = _applyProperty(property, name, intArg, ctx, host, result);
+      result = _applyProperty(property, name, intArg, ctx, host, result, args);
     }
     return result;
   }
@@ -378,8 +402,17 @@ class MslIdentifiers {
     int Function(int, [int]) intArg,
     MslContext ctx,
     MslHost host,
-    String current,
-  ) {
+    String current, [
+    List<String> didArgs = const <String>[],
+  ]) {
+    final windowProperty = _windowProperty(property, identifier, current, host, ctx);
+    if (windowProperty != null) return windowProperty;
+    final dialogProperty = _dialogProperty(property, identifier, current, host);
+    if (dialogProperty != null) return dialogProperty;
+    final socketProperty = _socketProperty(property, identifier, current, host);
+    if (socketProperty != null) return socketProperty;
+    final didProperty = _didProperty(property, identifier, current, host, didArgs);
+    if (didProperty != null) return didProperty;
     final dot = property.indexOf('(');
     final key = (dot < 0 ? property : property.substring(0, dot)).toLowerCase();
     final arg = dot < 0 ? '' : property.substring(dot + 1, property.length - 1);
@@ -750,6 +783,229 @@ class MslIdentifiers {
         return '\x0F';
     }
   }
+  // ---------------------------------------------------------------------------
+  // `$window`, `$dialog`, `$did`, `$sock` and the standard button constants.
+  // ---------------------------------------------------------------------------
+
+  static String _windowId(MslHost host, List<String> args) {
+    if (args.isEmpty) return host.activeScriptWindow ?? host.activeWindow ?? '';
+    final raw = args.first.trim();
+    if (raw == '0') return '${host.scriptWindows().length}';
+    final name = raw.startsWith('@') ? raw : '@$raw';
+    final window = host.scriptWindow(name);
+    return window == null ? '0' : window.name;
+  }
+
+  static String? _windowProperty(
+    String property,
+    String identifier,
+    String current,
+    MslHost host,
+    MslContext ctx,
+  ) {
+    if (identifier != 'window') return null;
+    final raw = property.toLowerCase();
+    final name = current.isEmpty || current == '0' ? (host.activeScriptWindow ?? '') : current;
+    final window = host.scriptWindow(name);
+    if (window == null) return '0';
+    switch (raw) {
+      case 'title':
+        return window.title;
+      case 'type':
+        return '0';
+      case 'lines':
+        return '${window.lineCount}';
+      case 'x':
+        return '${window.x}';
+      case 'y':
+        return '${window.y}';
+      case 'w':
+        return '${window.w}';
+      case 'h':
+        return '${window.h}';
+      case 'lb':
+      case 'listbox':
+        return window.isListbox ? '1' : '0';
+      case 'editbox':
+        return window.isEditbox ? '1' : '0';
+      case 'hidden':
+        return window.hidden ? '1' : '0';
+      case 'minimized':
+        return window.minimized ? '1' : '0';
+      case 'state':
+        return window.minimized ? '1' : (window.hidden ? '2' : '0');
+      case 'sel':
+        return '${window.selected}';
+      case 'seltext':
+        return window.selectedText;
+      case 'edit':
+      case 'text':
+        return window.editText;
+      case 'nick':
+        return window.associated ?? '';
+      case 'lbtext':
+        return window.lines.map((line) => line.text).join('\n');
+      case 'wid':
+      case 'cid':
+        return '${window.name.hashCode & 0x7fffffff}';
+      default:
+        return '';
+    }
+  }
+
+  static String _dialogId(MslHost host, List<String> args) {
+    if (args.isEmpty) return host.openDialogs().isEmpty ? '' : host.openDialogs().first.name;
+    final raw = args.first.trim();
+    if (raw == '0') return '${host.openDialogs().length}';
+    return host.openDialogInstance(raw) == null ? '0' : raw;
+  }
+
+  static String? _dialogProperty(
+    String property,
+    String identifier,
+    String current,
+    MslHost host,
+  ) {
+    if (identifier != 'dialog') return null;
+    final instance = host.openDialogInstance(current);
+    if (instance == null) return '0';
+    switch (property.toLowerCase()) {
+      case 'title':
+        return instance.layout.title;
+      case 'table':
+        return instance.layout.name;
+      case 'w':
+        return '${instance.layout.width}';
+      case 'h':
+        return '${instance.layout.height}';
+      case 'x':
+      case 'y':
+        return '0';
+      case 'modal':
+        return instance.modal ? '1' : '0';
+      case 'active':
+        return instance.activeId == 0 ? '0' : '${instance.activeId}';
+      case 'focus':
+        return '${instance.activeId}';
+      case 'ok':
+      case 'cancel':
+        return '0';
+      default:
+        return '';
+    }
+  }
+
+  /// `$did(dialog, id)`; a bare integer is the id, a word looks up the caption.
+  static String _didValue(MslHost host, List<String> args) {
+    if (args.length < 2) return '';
+    final instance = host.openDialogInstance(args[0].trim());
+    if (instance == null) return '';
+    final control = _controlArg(instance, args[1]);
+    if (control == null) return '';
+    if (control.isList) {
+      if (control.selected >= 0 && control.selected < control.items.length) {
+        return control.items[control.selected];
+      }
+      return control.items.isEmpty ? '' : control.items.first;
+    }
+    if (control.kind == MslControlKind.check || control.kind == MslControlKind.radio) {
+      return control.checked ? '1' : '0';
+    }
+    return control.value.isEmpty ? control.text : control.value;
+  }
+
+  static String _didName(MslHost host, List<String> args) {
+    if (args.length < 2) return '';
+    final instance = host.openDialogInstance(args[0].trim());
+    if (instance == null) return '';
+    return _controlArg(instance, args[1])?.text ?? '';
+  }
+
+  static MslDialogControl? _controlArg(MslDialogInstance instance, String value) {
+    final id = int.tryParse(value.trim());
+    if (id != null) return instance.control(id);
+    return instance.layout.controlByName(value.trim());
+  }
+
+  static String? _didProperty(
+    String property,
+    String identifier,
+    String current,
+    MslHost host,
+    List<String> args,
+  ) {
+    if (identifier != 'did' && identifier != 'didname') return null;
+    if (args.length < 2) return '';
+    final instance = host.openDialogInstance(args[0].trim());
+    if (instance == null) return '';
+    final control = _controlArg(instance, args[1]);
+    if (control == null) return '';
+    switch (property.toLowerCase()) {
+      case 'text':
+        return control.value.isEmpty ? control.text : control.value;
+      case 'lines':
+        return control.isList ? '${control.items.length}' : (control.value.isEmpty ? '0' : '1');
+      case 'state':
+      case 'checked':
+        return control.checked ? '1' : '0';
+      case 'sel':
+        return '${control.selected}';
+      case 'selstart':
+        return '0';
+      case 'selend':
+        return '${(control.value.isEmpty ? control.text : control.value).length}';
+      case 'seltext':
+        return control.selected >= 0 && control.selected < control.items.length
+            ? control.items[control.selected]
+            : (control.value.isEmpty ? control.text : control.value);
+      case 'list':
+        return control.items.join('\n');
+      case 'enabled':
+        return control.disabled ? '0' : '1';
+      default:
+        return '';
+    }
+  }
+
+  static String _sockId(MslHost host, List<String> args) {
+    final manager = host.scriptSockets;
+    if (manager == null) return '';
+    if (args.isEmpty) return manager.sockets.isEmpty ? '' : manager.sockets.first.name;
+    final raw = args.first.trim();
+    if (raw == '0') return '${manager.sockets.length}';
+    final info = manager.info(raw);
+    return info == null ? '0' : info.name;
+  }
+
+  static String? _socketProperty(
+    String property,
+    String identifier,
+    String current,
+    MslHost host,
+  ) {
+    if (identifier != 'sock') return null;
+    final info = host.scriptSockets?.info(current);
+    if (info == null) return '0';
+    switch (property.toLowerCase()) {
+      case 'sent':
+        return '${info.bytesOut}';
+      case 'rcvd':
+        return '${info.bytesIn}';
+      case 'status':
+        return info.listening ? 'listening' : 'connected';
+      case 'port':
+        return '${info.port}';
+      case 'ip':
+        return info.host;
+      case 'binary':
+        return info.binary ? '1' : '0';
+      case 'listen':
+        return info.listening ? '1' : '0';
+      default:
+        return '';
+    }
+  }
+
 }
 
 /// Small arithmetic evaluator for `$calc`.

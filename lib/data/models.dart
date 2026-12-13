@@ -6,6 +6,8 @@ import 'package:frek_irc/irc/client.dart';
 import 'package:frek_irc/irc/events.dart';
 import 'package:frek_irc/irc/formatting.dart';
 import 'package:frek_irc/irc/sasl.dart';
+import 'package:frek_irc/script/msl_gui.dart';
+import 'package:frek_irc/script/msl_sockets.dart';
 
 enum MessageKind { message, action, notice, event, server }
 
@@ -404,6 +406,11 @@ class AppSnapshot {
     this.replyDraft,
     this.thread,
     this.focusedMessageId,
+    this.scriptWindows = const [],
+    this.scriptDialogs = const [],
+    this.activeScriptWindow,
+    this.scriptSockets = const [],
+    this.socketPrompt,
   });
 
   final List<NetworkView> networks;
@@ -433,6 +440,21 @@ class AppSnapshot {
 
   /// A msgid the log should scroll to and flash.
   final String? focusedMessageId;
+
+  /// Custom windows a script created with `/window`.
+  final List<MslScriptWindow> scriptWindows;
+
+  /// Dialogs currently on screen, in the order they were opened.
+  final List<MslDialogInstance> scriptDialogs;
+
+  /// The custom window the person is looking at, if any.
+  final String? activeScriptWindow;
+
+  /// Every script socket that is open, for the live list in Preferences.
+  final List<MslSocketInfo> scriptSockets;
+
+  /// A script's request to open network connections, awaiting an answer.
+  final ScriptSocketPrompt? socketPrompt;
 
   NetworkView? get selectedNetwork {
     final current = selection;
@@ -479,4 +501,19 @@ class AppSnapshot {
       recentActivity: recentActivity ?? this.recentActivity,
     );
   }
+}
+
+/// A script asking, once, whether it may open network connections.
+class ScriptSocketPrompt {
+  const ScriptSocketPrompt({
+    required this.scriptName,
+    required this.networkId,
+    required this.purpose,
+  });
+
+  final String scriptName;
+  final String networkId;
+
+  /// The socket name or host the script tried to reach, shown in the prompt.
+  final String purpose;
 }

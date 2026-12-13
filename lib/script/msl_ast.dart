@@ -4,6 +4,8 @@
 /// [MslAliasDef]s; each body is a list of [MslNode]s executed by the runtime.
 library;
 
+import 'msl_gui.dart';
+
 sealed class MslNode {
   const MslNode({required this.line});
 
@@ -128,6 +130,7 @@ class MslScript {
 
   final List<MslEventDef> events = <MslEventDef>[];
   final List<MslAliasDef> aliases = <MslAliasDef>[];
+  final List<MslDialogLayout> dialogs = <MslDialogLayout>[];
   final List<MslParseIssue> issues = <MslParseIssue>[];
 
   int get eventCount => events.length;

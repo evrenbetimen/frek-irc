@@ -1,9 +1,11 @@
 import 'package:frek_irc/script/msl_ast.dart';
+import 'package:frek_irc/script/msl_gui.dart';
 import 'package:frek_irc/script/msl_host.dart';
 import 'package:frek_irc/script/msl_parser.dart';
 import 'package:frek_irc/script/msl_runtime.dart';
+import 'package:frek_irc/script/msl_sockets.dart';
 
-class FakeMslHost implements MslHost {
+class FakeMslHost extends MslHost {
   FakeMslHost();
 
   final List<String> raw = <String>[];
@@ -175,6 +177,151 @@ class FakeMslHost implements MslHost {
 
   @override
   void debug(String script, String message) {}
+
+  // ---------------------------------------------------------------------------
+  // Custom windows, dialogs and sockets
+  // ---------------------------------------------------------------------------
+
+  final Map<String, MslScriptWindow> windows = <String, MslScriptWindow>{};
+  final Map<String, MslDialogInstance> dialogs = <String, MslDialogInstance>{};
+  List<MslScript> scripts = const <MslScript>[];
+  String? activeScriptWindowName;
+
+  /// What the person answers to the "allow network access" prompt.
+  bool allowSockets = true;
+  bool socketsEnabled = true;
+  int socketPrompts = 0;
+
+  MslSocketManager? socketManager;
+
+  @override
+  List<MslScriptWindow> scriptWindows() => windows.values.toList();
+
+  @override
+  MslScriptWindow? scriptWindow(String name) => windows[name.toLowerCase()];
+
+  @override
+  MslScriptWindow? createScriptWindow({
+    required String name,
+    required MslWindowKind kind,
+    String? title,
+    bool hidden = false,
+    bool minimized = false,
+    String? associated,
+    int? x,
+    int? y,
+    int? w,
+    int? h,
+    String scriptId = '',
+    String scriptName = 'script',
+  }) {
+    final key = name.toLowerCase();
+    final window = windows[key];
+    if (window != null) {
+      window.kind = kind;
+      if (title != null) window.title = title;
+      window.hidden = hidden;
+      window.minimized = minimized;
+      return window;
+    }
+    final created = MslScriptWindow(
+      name: key,
+      kind: kind,
+      title: title ?? key,
+      hidden: hidden,
+      minimized: minimized,
+      associated: associated,
+      x: x ?? 80,
+      y: y ?? 80,
+      w: w ?? 460,
+      h: h ?? 320,
+      scriptId: scriptId,
+      scriptName: scriptName,
+    );
+    windows[key] = created;
+    return created;
+  }
+
+  @override
+  void scriptWindowChanged(MslScriptWindow window) => windows[window.name.toLowerCase()] = window;
+
+  @override
+  void closeScriptWindow(String name) => windows.remove(name.toLowerCase());
+
+  @override
+  String? get activeScriptWindow => activeScriptWindowName;
+
+  @override
+  void activateScriptWindow(String name) => activeScriptWindowName = name.toLowerCase();
+
+  @override
+  bool loadDialogTable(String table) {
+    final wanted = table.toLowerCase();
+    return scripts.any(
+      (script) => script.dialogs.any((dialog) => dialog.name.toLowerCase() == wanted),
+    );
+  }
+
+  @override
+  List<String> dialogTables() => [
+        for (final script in scripts)
+          for (final dialog in script.dialogs) dialog.name,
+      ];
+
+  @override
+  List<MslDialogInstance> openDialogs() => dialogs.values.toList();
+
+  @override
+  MslDialogInstance? openDialogInstance(String name) => dialogs[name.toLowerCase()];
+
+  @override
+  MslDialogInstance? showDialogInstance({
+    required String table,
+    String? asName,
+    bool modal = false,
+    String scriptId = '',
+    String scriptName = 'script',
+  }) {
+    MslDialogLayout? layout;
+    for (final script in scripts) {
+      for (final dialog in script.dialogs) {
+        if (dialog.name.toLowerCase() == table.toLowerCase()) layout = dialog;
+      }
+    }
+    if (layout == null) return null;
+    final name = (asName == null || asName.isEmpty) ? layout.name : asName;
+    final instance = MslDialogInstance(
+      layout: layout.copyFor(name),
+      modal: modal,
+      openedAt: DateTime.now(),
+    );
+    dialogs[name.toLowerCase()] = instance;
+    return instance;
+  }
+
+  @override
+  void dialogChanged(MslDialogInstance dialog) => dialogs[dialog.name.toLowerCase()] = dialog;
+
+  @override
+  void closeDialogInstance(String name) => dialogs.remove(name.toLowerCase());
+
+  @override
+  MslSocketManager get scriptSockets => socketManager ??= MslSocketManager(
+        allowed: () => socketsEnabled,
+        authorize: (scriptName) async {
+          socketPrompts++;
+          return allowSockets;
+        },
+        dispatch: (event) => onSocketEvent?.call(event),
+        log: (level, script, message) => socketLog.add('${level.name}: $message'),
+        onChanged: () {},
+      );
+
+  void Function(MslEvent event)? onSocketEvent;
+  final List<String> socketLog = <String>[];
+
+  /// `/sockread` fills a global rather than a per-context variable in tests.
+  final Map<String, String> sockVars = <String, String>{};
 }
 
 /// Loads a script and drives it like the app does.
@@ -194,8 +341,11 @@ class ScriptHarness {
     final script = MslScript(id: name, name: name, source: source, enabled: enabled)
       ..events.addAll(parsed.events)
       ..aliases.addAll(parsed.aliases)
+      ..dialogs.addAll(parsed.dialogs)
       ..issues.addAll(parsed.issues);
     runtime.load([script]);
+    host.scripts = runtime.scripts;
+    host.onSocketEvent ??= runtime.dispatch;
     return script;
   }
 
@@ -226,4 +376,23 @@ class ScriptHarness {
   }
 
   void dispose() => runtime.dispose();
+}
+
+/// Builds the event shape the runtime dispatches for a surface event.
+MslEvent testEvent({
+  required String name,
+  String nick = '',
+  String text = '',
+  String? channel,
+  String? target,
+  Map<String, String> fields = const <String, String>{},
+}) {
+  return MslEvent(
+    name: name,
+    nick: nick,
+    text: text,
+    channel: channel,
+    target: target,
+    fields: fields,
+  );
 }

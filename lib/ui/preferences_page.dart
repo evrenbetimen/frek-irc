@@ -167,6 +167,68 @@ class _PreferencesDialogState extends ConsumerState<PreferencesDialog> {
                   const SizedBox(height: 4),
                   for (final network in state.networks)
                     _muteRow(network.record.id, network.record.name, settings),
+                  const SizedBox(height: 18),
+                  _section('Scripts'),
+                  _toggle(
+                    'Allow scripts to open network connections',
+                    'Off by default. Each script still asks once before its first socket',
+                    settings.scriptSockets,
+                    (value) => _update((s) => s.copyWith(scriptSockets: value)),
+                  ),
+                  Text(
+                    'UDP and file:// sockets are never available. Changing this switch '
+                    'also revokes every script already approved this session.',
+                    style: FrekText.faint.copyWith(fontSize: 10.5, height: 1.4),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Text('Open script sockets', style: FrekText.dim.copyWith(fontWeight: FontWeight.w600)),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: _controller.resetScriptSocketPermissions,
+                        child: Text('Ask every script again',
+                            style: FrekText.faint.copyWith(fontSize: 11)),
+                      ),
+                      if (state.scriptSockets.isNotEmpty)
+                        TextButton(
+                          onPressed: _controller.closeAllScriptSockets,
+                          child: Text('Close all', style: FrekText.faint.copyWith(fontSize: 11)),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  if (state.scriptSockets.isEmpty)
+                    Text('None open.', style: FrekText.faint.copyWith(fontSize: 11))
+                  else
+                    for (final socket in state.scriptSockets)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.lan_outlined, size: 12, color: FrekColors.textTertiary),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                '${socket.name} · ${socket.summary}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: FrekText.mono.copyWith(fontSize: 11),
+                              ),
+                            ),
+                            Text(socket.scriptName, style: FrekText.faint.copyWith(fontSize: 9.5)),
+                            IconButton(
+                              tooltip: 'Close ${socket.name}',
+                              onPressed: () => _controller.closeScriptSocket(socket.name),
+                              icon: const Icon(Icons.close_rounded, size: 13),
+                              color: FrekColors.textTertiary,
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                              padding: EdgeInsets.zero,
+                            ),
+                          ],
+                        ),
+                      ),
                 ],
               ),
             ),

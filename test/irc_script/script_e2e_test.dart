@@ -13,7 +13,7 @@ import '../support/fake_transport.dart';
 
 /// Minimal app-shaped host: it forwards script actions to the real client and
 /// keeps just enough state for the identifiers the script touches.
-class ClientMslHost implements MslHost {
+class ClientMslHost extends MslHost {
   ClientMslHost(this.client);
 
   final IrcClient client;

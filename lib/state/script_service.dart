@@ -153,6 +153,9 @@ on *:JOIN:#:{
     script.aliases
       ..clear()
       ..addAll(parsed.aliases);
+    script.dialogs
+      ..clear()
+      ..addAll(parsed.dialogs);
     script.issues
       ..clear()
       ..addAll(parsed.issues);
