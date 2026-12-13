@@ -34,12 +34,22 @@ class _MessageListState extends ConsumerState<MessageList> {
   final Map<String, GlobalKey> _rowKeys = <String, GlobalKey>{};
   String? _handledFocus;
 
+  /// A chat log fills from the top and follows new lines while you are at the
+  /// bottom. That means a forward list (so a short log is not floated to the
+  /// bottom of the pane) plus an explicit stick and an explicit anchor.
+  bool _stickToBottom = true;
+  double _lastMaxExtent = 0;
+  int _lastMessageCount = 0;
+
   @override
   void initState() {
     super.initState();
     if (widget.focusMessageId != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _jumpTo(widget.focusMessageId!));
     }
+    // Open at the newest line; a log shorter than the pane stays at the top,
+    // because there is nothing to scroll.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _settleScroll());
   }
 
   @override
@@ -49,6 +59,26 @@ class _MessageListState extends ConsumerState<MessageList> {
     if (focus != null && focus != _handledFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _jumpTo(focus));
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _settleScroll());
+  }
+
+  /// Follows new messages when you are at the bottom, and holds your place when
+  /// older history is prepended above you.
+  void _settleScroll() {
+    if (!mounted || !_scroll.hasClients) return;
+    final position = _scroll.position;
+    final count = widget.target.messages.length;
+    final grew = count > _lastMessageCount;
+    _lastMessageCount = count;
+
+    if (grew && _stickToBottom) {
+      _scroll.jumpTo(position.maxScrollExtent);
+    } else if (position.maxScrollExtent > _lastMaxExtent && !_stickToBottom) {
+      // History was added above: keep the same line under the pointer.
+      final delta = position.maxScrollExtent - _lastMaxExtent;
+      _scroll.jumpTo((position.pixels + delta).clamp(0.0, position.maxScrollExtent));
+    }
+    _lastMaxExtent = _scroll.position.maxScrollExtent;
   }
 
   @override
@@ -100,21 +130,32 @@ class _MessageListState extends ConsumerState<MessageList> {
 
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
-        if (notification.metrics.axis == Axis.vertical &&
-            notification.metrics.extentAfter < 260 &&
-            target.hasMoreHistory) {
-          controller.loadOlder();
+        if (notification.metrics.axis == Axis.vertical) {
+          _stickToBottom = notification.metrics.extentAfter < 48;
+          // Older history lives above the viewport in a forward list.
+          if (notification.metrics.extentBefore < 260 && target.hasMoreHistory) {
+            _lastMaxExtent = notification.metrics.maxScrollExtent;
+            controller.loadOlder();
+          }
         }
         return false;
       },
-      child: ListView.builder(
+      child: CustomScrollView(
         controller: _scroll,
-        reverse: true,
-        padding: EdgeInsets.fromLTRB(widget.compact ? 10 : 16, 14, widget.compact ? 10 : 16, 12),
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              widget.compact ? 6 : 16,
+              14,
+              widget.compact ? 6 : 16,
+              12,
+            ),
+            sliver: SliverList.builder(
         itemCount: rows.length,
         itemBuilder: (context, index) {
-          final position = rows.length - 1 - index;
-          final row = rows[position];
+          // A forward list: index 0 is the oldest line, so the log reads
+          // top-down and a short log sits at the top of the pane.
+          final row = rows[index];
           final msgId = row.message.msgId;
           final key = msgId == null ? null : (_rowKeys[msgId] ??= GlobalKey());
           return _MessageRowWidget(
@@ -125,13 +166,16 @@ class _MessageListState extends ConsumerState<MessageList> {
             myNick: myNick,
             compact: widget.compact,
             focused: state.focusedMessageId != null && state.focusedMessageId == msgId,
-            showUnread: position == boundary,
+            showUnread: index == boundary,
             onNickTap: (nick) => controller.openDirectMessage(network.record.id, nick),
             onReply: () => controller.startReply(row.message),
             onOpenThread: () => controller.openThread(row.message),
             onJump: (id) => controller.requestJump(id),
           );
         },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -271,7 +315,7 @@ class _MessageRowWidget extends ConsumerWidget {
             children: [
               if (replyTo.isNotEmpty)
                 Padding(
-                  padding: EdgeInsets.only(left: compact ? 6 : 8, top: 3, bottom: 1),
+                  padding: EdgeInsets.only(left: compact ? 36 : 52, top: 3, bottom: 1),
                   child: _QuotedReply(
                     original: quoted,
                     missingId: replyTo,
@@ -518,7 +562,7 @@ class _ChatLine extends StatelessWidget {
     final mention = _mentions(message, myNick);
     final colour = message.isSelf ? FrekTokens.accent : nickColor(message.nick);
     final time = DateFormat('HH:mm').format(message.time.toLocal());
-    final gutter = compact ? 0.0 : 32.0;
+    final gutter = compact ? 26.0 : 32.0;
 
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -586,11 +630,16 @@ class _ChatLine extends StatelessWidget {
         children: [
           SizedBox(
             width: gutter,
-            child: grouped || compact
+            child: grouped
                 ? null
                 : Padding(
                     padding: const EdgeInsets.only(top: 1),
-                    child: _Avatar(nick: message.nick, colour: colour, size: 28),
+                    child: _Avatar(
+                      key: ValueKey('avatar-${message.msgId ?? message.time.microsecondsSinceEpoch}'),
+                      nick: message.nick,
+                      colour: colour,
+                      size: compact ? 24 : 28,
+                    ),
                   ),
           ),
           if (gutter > 0) const SizedBox(width: FrekTokens.space4),
@@ -604,7 +653,7 @@ class _ChatLine extends StatelessWidget {
 /// A 28px rounded-square avatar with the nick's initial, tinted by the same
 /// twelve hues the rail and the nicknames use.
 class _Avatar extends StatelessWidget {
-  const _Avatar({required this.nick, required this.colour, this.size = 28});
+  const _Avatar({super.key, required this.nick, required this.colour, this.size = 28});
 
   final String nick;
   final Color colour;
@@ -898,39 +947,26 @@ class _DayDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final local = time.toLocal();
+    final today = DateUtils.isSameDay(local, DateTime.now());
+    final label = today
+        ? 'Today'
+        : DateFormat.MMMEd().format(local);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.fromLTRB(
+        FrekTokens.space5,
+        FrekTokens.space5,
+        FrekTokens.space5,
+        FrekTokens.space3,
+      ),
       child: Row(
         children: [
-          const Expanded(child: Divider()),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Text(
-              _dayLabel(time.toLocal()),
-              style: const TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.3,
-                color: FrekColors.textTertiary,
-              ),
-            ),
-          ),
-          const Expanded(child: Divider()),
+          Text(label, style: FrekType.caption.copyWith(color: FrekTokens.textSecondary)),
+          const SizedBox(width: FrekTokens.space4),
+          const Expanded(child: Divider(height: 1)),
         ],
       ),
     );
-  }
-
-  static String _dayLabel(DateTime date) {
-    final now = DateTime.now();
-    final today = DateUtils.dateOnly(now);
-    final day = DateUtils.dateOnly(date);
-    final difference = today.difference(day).inDays;
-    if (difference == 0) return 'Today';
-    if (difference == 1) return 'Yesterday';
-    if (difference < 7) return DateFormat('EEEE').format(date);
-    if (date.year == now.year) return DateFormat('d MMMM').format(date);
-    return DateFormat('d MMMM y').format(date);
   }
 }
 

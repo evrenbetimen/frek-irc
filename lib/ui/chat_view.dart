@@ -306,7 +306,20 @@ class _TypingDotsState extends State<_TypingDots> with SingleTickerProviderState
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1200),
-  )..repeat();
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduce Motion: a pulsing "typing" indicator is decoration, so show it
+    // still rather than pulsing at a slower rate.
+    if (FrekMotion.reduced(context)) {
+      _controller.stop();
+      _controller.value = 0.5;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
 
   @override
   void dispose() {

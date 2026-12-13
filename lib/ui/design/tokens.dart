@@ -114,6 +114,28 @@ class FrekTokens {
   static const double compactBreakpoint = 760;
 }
 
+/// Durations that respect Reduce Motion. A surface asks for a token duration and
+/// gets zero when the platform says animations are off, which turns every hover
+/// and indicator transition into an instant state change rather than a fast one.
+class FrekMotion {
+  const FrekMotion._();
+
+  static bool reduced(BuildContext context) =>
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  static Duration fast(BuildContext context) =>
+      reduced(context) ? FrekTokens.none : FrekTokens.fast;
+
+  static Duration base(BuildContext context) =>
+      reduced(context) ? FrekTokens.none : FrekTokens.base;
+
+  static Duration slow(BuildContext context) =>
+      reduced(context) ? FrekTokens.none : FrekTokens.slow;
+
+  static Curve curve(BuildContext context) =>
+      reduced(context) ? Curves.linear : FrekTokens.curve;
+}
+
 /// Type scale: 11.5 / 13 / 15 / 17 / 22 / 28 with the weights each role needs.
 /// Timestamps and counts use tabular figures so a column of them does not
 /// shimmer as it updates.

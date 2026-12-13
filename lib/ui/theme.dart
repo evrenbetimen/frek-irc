@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:frek_irc/ui/design/tokens.dart';
 
 export 'package:frek_irc/ui/design/tokens.dart'
-    show FrekTokens, FrekType, buildFrekDesignTheme, kNetworkHues, networkHue;
+    show FrekMotion, FrekTokens, FrekType, buildFrekDesignTheme, kNetworkHues, networkHue;
 
 /// Compatibility names for the Phase 1–6 widgets. Every value here is a design
 /// token, so a widget that still says `FrekColors.surface` is drawing the

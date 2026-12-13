@@ -304,6 +304,30 @@ void main() {
       expect(find.text('MEMBERS — 3'), findsOneWidget);
     });
 
+    testWidgets('the compact log keeps its avatar gutter and starts at the top', (tester) async {
+      await pumpShell(tester, const Size(390, 844), fixtureSnapshot());
+
+      expect(tester.takeException(), isNull);
+      // The avatar is what anchors a row at 390 dp; without it the log reads as
+      // a wall of coloured nicknames.
+      expect(find.byKey(const ValueKey('avatar-root-1')), findsOneWidget);
+      // A short log fills from the top instead of floating above the composer.
+      final firstLine = tester.getTopLeft(find.text('anyone using threads?').first).dy;
+      expect(firstLine, lessThan(240));
+    });
+
+    testWidgets('the compact composer collapses formatting into one affordance', (tester) async {
+      await pumpShell(tester, const Size(390, 844), fixtureSnapshot());
+
+      expect(tester.takeException(), isNull);
+      expect(find.byIcon(Icons.text_format_rounded), findsOneWidget);
+      // The desktop format buttons are gone at this width, and the composer
+      // still shows its target hint.
+      expect(find.text('ab'), findsNothing);
+      expect(find.byIcon(Icons.palette_outlined), findsNothing);
+      expect(find.text('Message #frek-irc'), findsOneWidget);
+    });
+
     testWidgets('a narrow pane hides the topic and the member chip', (tester) async {
       await pumpShell(tester, const Size(820, 700), fixtureSnapshot());
 

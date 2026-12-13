@@ -179,8 +179,8 @@ class _SidebarState extends ConsumerState<Sidebar> {
           children: [
             AnimatedRotation(
               turns: open ? 0 : -0.25,
-              duration: FrekTokens.fast,
-              curve: FrekTokens.curve,
+              duration: FrekMotion.fast(context),
+              curve: FrekMotion.curve(context),
               child: const Icon(
                 Icons.keyboard_arrow_down_rounded,
                 size: 14,
@@ -473,127 +473,6 @@ class _HeaderAction extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _NetworkSection extends ConsumerStatefulWidget {
-  const _NetworkSection({required this.network, required this.selection});
-
-  final NetworkView network;
-  final Selection? selection;
-
-  @override
-  ConsumerState<_NetworkSection> createState() => _NetworkSectionState();
-}
-
-class _NetworkSectionState extends ConsumerState<_NetworkSection> {
-  bool _collapsed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final network = widget.network;
-    final accent = _phaseColor(network.phase);
-    final selected = widget.selection?.networkId == network.record.id;
-    final label = network.networkName?.isNotEmpty == true
-        ? network.networkName!
-        : network.record.name;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 6),
-        _HoverRegion(
-          builder: (hovered) => GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => setState(() => _collapsed = !_collapsed),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(6, 4, 4, 4),
-              child: Row(
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: accent,
-                      shape: BoxShape.circle,
-                      boxShadow: network.isConnected
-                          ? [
-                              BoxShadow(
-                                color: accent.withValues(alpha: 0.45),
-                                blurRadius: 6,
-                                spreadRadius: 1,
-                              ),
-                            ]
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      label.toUpperCase(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: FrekText.sectionLabel.copyWith(
-                        color: selected ? FrekColors.textSecondary : FrekColors.textTertiary,
-                      ),
-                    ),
-                  ),
-                  if (network.mentionTotal > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: _Badge(count: network.mentionTotal, mention: true),
-                    ),
-                  AnimatedRotation(
-                    turns: _collapsed ? -0.25 : 0,
-                    duration: const Duration(milliseconds: 140),
-                    child: Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 15,
-                      color: hovered ? FrekColors.textSecondary : FrekColors.textTertiary,
-                    ),
-                  ),
-                  _NetworkMenu(network: network),
-                ],
-              ),
-            ),
-          ),
-        ),
-        if (!_collapsed)
-          for (final target in network.targets)
-            _TargetRow(
-              network: network,
-              target: target,
-              selected: widget.selection != null &&
-                  widget.selection!.networkId == network.record.id &&
-                  widget.selection!.target.toLowerCase() == target.key,
-            ),
-        if (!_collapsed && network.targets.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(28, 4, 8, 6),
-            child: Text(
-              network.isConnected ? 'No channels yet' : 'Not connected',
-              style: FrekText.faint.copyWith(fontSize: 11.5),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Color _phaseColor(ConnectionPhase phase) {
-    switch (phase) {
-      case ConnectionPhase.connected:
-        return FrekColors.online;
-      case ConnectionPhase.connecting:
-      case ConnectionPhase.registering:
-      case ConnectionPhase.authenticating:
-      case ConnectionPhase.reconnecting:
-        return FrekColors.mention;
-      case ConnectionPhase.failed:
-        return FrekColors.danger;
-      case ConnectionPhase.idle:
-      case ConnectionPhase.disconnected:
-        return FrekColors.idle;
-    }
   }
 }
 
