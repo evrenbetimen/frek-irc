@@ -104,6 +104,22 @@ jobs:
       - name: Check out
         uses: actions/checkout@v5
 
+      - name: Provide unzip for the Flutter installer
+        shell: pwsh
+        run: |
+          if (Get-Command unzip -ErrorAction SilentlyContinue) { exit 0 }
+          # The Windows image no longer puts unzip on the bash PATH, and
+          # subosito/flutter-action's setup.sh needs it to unpack the SDK.
+          $gitUnzip = Join-Path $env:ProgramFiles 'Git\usr\bin\unzip.exe'
+          if (Test-Path $gitUnzip) {
+            $bin = Join-Path $env:RUNNER_TEMP 'unzip-bin'
+            New-Item -ItemType Directory -Force -Path $bin | Out-Null
+            Copy-Item $gitUnzip $bin
+            $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          } else {
+            choco install unzip -y --no-progress
+          }
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
