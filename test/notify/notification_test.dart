@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frek_irc/data/settings.dart';
 import 'package:frek_irc/notify/notification_service.dart';
+import 'package:frek_irc/platform/host_os.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -85,7 +86,7 @@ void main() {
 
   group('notification service', () {
     test('sends a notification with its routing payload', () async {
-      final service = NotificationService()..attach();
+      final service = NotificationService(os: HostOs.macos)..attach();
       await service.show(title: 'alice in #frek-irc', body: 'hello', payload: 'net1|#frek-irc');
       expect(calls.single.method, 'show');
       final args = calls.single.arguments as Map<Object?, Object?>;
@@ -96,7 +97,7 @@ void main() {
     });
 
     test('sets the dock badge', () async {
-      final service = NotificationService()..attach();
+      final service = NotificationService(os: HostOs.macos)..attach();
       await service.setBadge(3);
       expect(calls.single.method, 'badge');
       expect((calls.single.arguments as Map<Object?, Object?>)['count'], 3);
@@ -104,7 +105,7 @@ void main() {
     });
 
     test('routes a click back with the payload', () async {
-      final service = NotificationService();
+      final service = NotificationService(os: HostOs.macos);
       final opened = <String>[];
       service.onOpen = opened.add;
       service.attach();
@@ -123,7 +124,7 @@ void main() {
     test('ignores a missing native bridge', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
-      final service = NotificationService();
+      final service = NotificationService(os: HostOs.macos);
       await service.show(title: 'x', body: 'y');
       await service.setBadge(1);
       expect(calls, isEmpty);

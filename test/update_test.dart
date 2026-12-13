@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:frek_irc/app_info.dart';
 import 'package:frek_irc/data/models.dart';
+import 'package:frek_irc/platform/host_os.dart';
 import 'package:frek_irc/update/update_service.dart';
 
 void main() {
@@ -62,7 +63,8 @@ void main() {
     const sha = 'b1946ac92492d2347c6235b4d2611184b1946ac92492d2347c6235b4d26111ff';
 
     test('parses a published manifest and normalises the version', () {
-      final manifest = UpdateManifest.parse(jsonEncode({
+      // The flat form is what pre-Phase-6 releases published: a macOS DMG.
+      final manifest = UpdateManifest.parse(os: HostOs.macos, jsonEncode({
         'version': 'v0.5.0',
         'build': 5,
         'url': 'https://example.test/Frek-IRC-0.5.0.dmg',
@@ -141,10 +143,14 @@ void main() {
       await tmp.delete(recursive: true);
     });
 
+    // Pinned to macOS so the flat feed these tests serve keeps working on the
+    // Linux and Windows CI runners; the per-platform selection is covered in
+    // test/platform_test.dart.
     UpdateService serviceAt(String path) => UpdateService(
           manifestUrl: 'http://127.0.0.1:${server.port}$path',
           currentVersion: '0.4.0',
           currentBuild: 4,
+          os: HostOs.macos,
         );
 
     test('offers a newer release and ignores the same or an older one', () async {

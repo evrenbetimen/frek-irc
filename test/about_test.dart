@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:frek_irc/app_info.dart';
+import 'package:frek_irc/platform/host_os.dart';
 import 'package:frek_irc/ui/about_dialog.dart';
 import 'package:frek_irc/ui/theme.dart';
 import 'package:frek_irc/update/update_service.dart';
@@ -63,6 +64,9 @@ void main() {
               manifestUrl: 'http://127.0.0.1:${server.port}/update.json',
               currentVersion: '0.4.0',
               currentBuild: 4,
+              // Pinned so the feed below stays the macOS-shaped flat manifest
+              // and this test asserts the same labels on every CI runner.
+              os: HostOs.macos,
             ),
           ),
         ),

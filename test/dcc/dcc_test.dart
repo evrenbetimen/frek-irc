@@ -39,8 +39,17 @@ class FakeChannel implements DccChannel {
 
   @override
   Future<void> close() async {
+    if (closed) return;
     closed = true;
     if (!_incoming.isClosed) await _incoming.close();
+    // Closing one end of a socket also ends the far end's read stream, which is
+    // how a receiver learns the transfer is over instead of waiting for bytes
+    // that will never come.
+    final other = peer;
+    if (other != null && !other.closed) {
+      other.closed = true;
+      if (!other._incoming.isClosed) await other._incoming.close();
+    }
   }
 }
 
@@ -326,6 +335,18 @@ void main() {
       )!.id);
       await sender.cancel(transfer.id);
       expect(transfer.state, DccState.cancelled);
+      // Cancelling has to close both ends' files: a handle left open keeps the
+      // half-written download locked on Windows, where unlink is not enough.
+      await _until(() {
+        try {
+          for (final entity in dir.listSync()) {
+            entity.deleteSync(recursive: true);
+          }
+          return true;
+        } on FileSystemException {
+          return false;
+        }
+      }, 'both ends to release their files');
     });
   });
 

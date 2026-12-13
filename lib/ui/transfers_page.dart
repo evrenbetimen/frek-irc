@@ -1,6 +1,8 @@
-import 'dart:io';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import 'package:frek_irc/platform/file_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:frek_irc/data/models.dart';
@@ -135,22 +137,10 @@ class TransfersDialog extends ConsumerWidget {
   }
 
   static void _reveal(String path) {
-    if (path.isEmpty || !Platform.isMacOS) return;
-    final target = File(path).existsSync() ? path : Directory(path).existsSync() ? path : '';
-    if (target.isEmpty) {
-      final parent = File(path).parent.path;
-      if (Directory(parent).existsSync()) {
-        _openPath(parent);
-      }
-      return;
-    }
-    _openPath(target);
+    if (path.isEmpty) return;
+    unawaited(FileManager.reveal(path));
   }
 
-  static void _openPath(String target) {
-    // `open -R` highlights the file; a plain folder opens in Finder.
-    Process.run('open', <String>['-R', target]);
-  }
 }
 
 class _TransferRow extends StatelessWidget {

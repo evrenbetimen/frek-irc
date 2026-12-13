@@ -103,7 +103,12 @@ class ScriptService extends ChangeNotifier {
     }
   }
 
-  String _newId() => 'script-${DateTime.now().microsecondsSinceEpoch}';
+  int _idSeq = 0;
+
+  /// The counter matters on Windows, where the clock is coarse enough that two
+  /// scripts created in the same millisecond would otherwise share an id and a
+  /// delete would take both.
+  String _newId() => 'script-${DateTime.now().microsecondsSinceEpoch}-${_idSeq++}';
 
   MslScript _starterScript() {
     return MslScript(

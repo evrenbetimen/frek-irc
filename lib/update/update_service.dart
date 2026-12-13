@@ -5,6 +5,54 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import 'package:frek_irc/app_info.dart';
+import 'package:frek_irc/platform/file_manager.dart';
+import 'package:frek_irc/platform/host_os.dart';
+
+/// One downloadable artefact for a platform.
+class UpdateAsset {
+  const UpdateAsset({
+    required this.url,
+    required this.sha256,
+    this.sizeBytes,
+    this.name = '',
+    this.kind = 'dmg',
+  });
+
+  final String url;
+  final String sha256;
+  final int? sizeBytes;
+
+  /// File name the asset is saved as, when the manifest names one.
+  final String name;
+
+  /// `dmg`, `zip`, `tar.gz` or `deb` — decides how the file is opened.
+  final String kind;
+
+  static UpdateAsset? tryParse(Object? raw, {String kind = 'dmg'}) {
+    if (raw is! Map) return null;
+    final url = (raw['url'] as String?)?.trim();
+    final sha = (raw['sha256'] as String?)?.trim().toLowerCase();
+    if (url == null || url.isEmpty) return null;
+    if (sha == null || !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha)) return null;
+    final size = raw['size'];
+    final name = (raw['name'] as String?)?.trim();
+    final declaredKind = (raw['kind'] as String?)?.trim();
+    return UpdateAsset(
+      url: url,
+      sha256: sha,
+      sizeBytes: size is int ? size : int.tryParse('$size'),
+      name: name ?? '',
+      kind: declaredKind == null || declaredKind.isEmpty ? kind : declaredKind,
+    );
+  }
+}
+
+/// The manifest published next to each release.
+///
+/// Older releases carried the macOS download at the top level; newer ones list
+/// every platform under `platforms`. Both shapes parse, and a platform with no
+/// artefact of its own falls back to the top-level file only when that file is
+/// the right kind for it.
 
 /// The manifest published next to each release DMG.
 class UpdateManifest {
@@ -16,50 +64,111 @@ class UpdateManifest {
     this.sizeBytes,
     this.notes,
     this.publishedAt,
+    this.platforms = const <String, UpdateAsset>{},
+    this.name = '',
+    this.kind = 'dmg',
   });
 
   final String version;
   final int build;
+
+  /// The asset selected for the platform that parsed the manifest.
   final String url;
   final String sha256;
   final int? sizeBytes;
+  final String name;
+  final String kind;
+
   final String? notes;
   final DateTime? publishedAt;
 
+  /// Every platform the release lists, keyed `macos`, `windows`, `linux`.
+  final Map<String, UpdateAsset> platforms;
+
+  UpdateAsset? assetFor(HostOs os) => platforms[switch (os) {
+        HostOs.macos => 'macos',
+        HostOs.windows => 'windows',
+        HostOs.linux => 'linux',
+        HostOs.other => 'other',
+      }];
+
   /// Parses a manifest body, throwing [FormatException] on anything unusable so
   /// the caller can report a broken feed instead of silently staying quiet.
-  factory UpdateManifest.parse(String body) {
+  factory UpdateManifest.parse(String body, {HostOs? os}) {
     final decoded = jsonDecode(body);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('update manifest is not a JSON object');
     }
-    return UpdateManifest.fromJson(decoded);
+    return UpdateManifest.fromJson(decoded, os: os);
   }
 
-  factory UpdateManifest.fromJson(Map<String, dynamic> json) {
+  factory UpdateManifest.fromJson(Map<String, dynamic> json, {HostOs? os}) {
     final version = (json['version'] as String?)?.trim();
-    final url = (json['url'] as String?)?.trim();
-    final sha = (json['sha256'] as String?)?.trim().toLowerCase();
     if (version == null || version.isEmpty) {
       throw const FormatException('update manifest has no version');
     }
-    if (url == null || url.isEmpty) {
-      throw const FormatException('update manifest has no download url');
+    final platform = os ?? hostOs;
+    final platforms = <String, UpdateAsset>{};
+    final rawPlatforms = json['platforms'];
+    if (rawPlatforms is Map) {
+      for (final entry in rawPlatforms.entries) {
+        final asset = UpdateAsset.tryParse(entry.value);
+        if (asset != null) platforms['${entry.key}'.toLowerCase()] = asset;
+      }
     }
-    if (sha == null || !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha)) {
-      throw const FormatException('update manifest has no sha256');
+    final flat = UpdateAsset.tryParse(json, kind: 'dmg');
+    final key = switch (platform) {
+      HostOs.macos => 'macos',
+      HostOs.windows => 'windows',
+      HostOs.linux => 'linux',
+      HostOs.other => 'other',
+    };
+    // A flat top-level download is the macOS DMG older releases shipped; other
+    // platforms must have their own artefact rather than fetching a DMG.
+    final selected = platforms[key] ?? (platform == HostOs.macos ? flat : null);
+    if (selected == null) {
+      throw FormatException(
+        'update manifest has no download for ${platform.name}',
+      );
     }
     final build = json['build'];
-    final size = json['size'];
     final published = json['published_at'] as String?;
     return UpdateManifest(
       version: version.startsWith('v') ? version.substring(1) : version,
       build: build is int ? build : int.tryParse('$build') ?? 0,
-      url: url,
-      sha256: sha,
-      sizeBytes: size is int ? size : int.tryParse('$size'),
+      url: selected.url,
+      sha256: selected.sha256,
+      sizeBytes: selected.sizeBytes,
+      name: selected.name,
+      kind: selected.kind,
       notes: json['notes'] as String?,
       publishedAt: published == null ? null : DateTime.tryParse(published),
+      platforms: platforms,
+    );
+  }
+
+  /// The same release seen from another platform, or null when it has no
+  /// artefact for it.
+  UpdateManifest? forPlatform(HostOs os) {
+    final key = switch (os) {
+      HostOs.macos => 'macos',
+      HostOs.windows => 'windows',
+      HostOs.linux => 'linux',
+      HostOs.other => 'other',
+    };
+    final asset = platforms[key];
+    if (asset == null) return null;
+    return UpdateManifest(
+      version: version,
+      build: build,
+      url: asset.url,
+      sha256: asset.sha256,
+      sizeBytes: asset.sizeBytes,
+      name: asset.name,
+      kind: asset.kind,
+      notes: notes,
+      publishedAt: publishedAt,
+      platforms: platforms,
     );
   }
 
@@ -140,12 +249,17 @@ class UpdateService {
     this.currentVersion = AppInfo.version,
     this.currentBuild = AppInfo.build,
     this.timeout = const Duration(seconds: 10),
-  });
+    HostOs? os,
+  }) : _os = os;
 
   final String manifestUrl;
   final String currentVersion;
   final int currentBuild;
   final Duration timeout;
+  final HostOs? _os;
+
+  /// The platform this service is packaging for; the real app takes the host.
+  HostOs get os => _os ?? hostOs;
 
   /// Returns the manifest only when it is newer than this build, so a stale
   /// feed never nags.
@@ -175,7 +289,7 @@ class UpdateService {
         );
       }
       final body = await response.transform(utf8.decoder).join().timeout(timeout);
-      final manifest = UpdateManifest.parse(body);
+      final manifest = UpdateManifest.parse(body, os: os);
       return UpdateResult(status: UpdateStatus.available, manifest: manifest);
     } on TimeoutException {
       return const UpdateResult(status: UpdateStatus.failed, message: 'The release feed timed out.');
@@ -273,24 +387,12 @@ class UpdateService {
   }
 
   /// Opens a downloaded, verified DMG in Finder.
-  static Future<bool> reveal(File file) async {
-    try {
-      final result = await Process.run('open', ['-R', file.path]);
-      return result.exitCode == 0;
-    } catch (_) {
-      return false;
-    }
-  }
+  static Future<bool> reveal(File file) => FileManager.reveal(file.path);
 
-  /// Mounts a verified DMG, which is where the drag-to-Applications window is.
-  static Future<bool> openInstaller(File file) async {
-    try {
-      final result = await Process.run('open', [file.path]);
-      return result.exitCode == 0;
-    } catch (_) {
-      return false;
-    }
-  }
+  /// Opens the verified download with the OS: a DMG mounts the drag-to-
+  /// Applications window, a zip or tar opens the archive, and a .deb opens the
+  /// package installer.
+  static Future<bool> openInstaller(File file) => FileManager.open(file.path);
 }
 
 class _DigestSink implements Sink<Digest> {
