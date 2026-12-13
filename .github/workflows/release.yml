@@ -295,49 +295,10 @@ jobs:
         id: linux
         run: |
           set -euo pipefail
-          VERSION="${{ needs.version.outputs.name }}"
-          BUNDLE="build/linux/x64/release/bundle"
-          NAME="Frek-IRC-${VERSION}-linux-x64"
-          test -d "$BUNDLE" || { echo "no Linux release bundle"; exit 1; }
-
-          tar -czf "$RUNNER_TEMP/$NAME.tar.gz" -C "$BUNDLE" .
+          tool/package_linux.sh "${{ needs.version.outputs.name }}" "$RUNNER_TEMP"
+          NAME="Frek-IRC-${{ needs.version.outputs.name }}-linux-x64"
           SHA=$(sha256sum "$RUNNER_TEMP/$NAME.tar.gz" | awk '{print $1}')
           SIZE=$(stat -c%s "$RUNNER_TEMP/$NAME.tar.gz")
-
-          # A plain dpkg tree: no fpm, no signing, just the bundle and a desktop file.
-          PKG="$RUNNER_TEMP/deb"
-          rm -rf "$PKG"
-          mkdir -p "$PKG/DEBIAN" "$PKG/opt/frek-irc" "$PKG/usr/bin" \
-                   "$PKG/usr/share/applications" "$PKG/usr/share/icons/hicolor/256x256/apps"
-          cp -r "$BUNDLE/." "$PKG/opt/frek-irc/"
-          ln -sf /opt/frek-irc/frek_irc "$PKG/usr/bin/frek-irc"
-          cp assets/icon/frek_icon_1024.png \
-             "$PKG/usr/share/icons/hicolor/256x256/apps/frek-irc.png"
-          cat > "$PKG/usr/share/applications/frek-irc.desktop" <<DESKTOP
-          [Desktop Entry]
-          Name=Frek IRC
-          Comment=An IRCv3-native desktop IRC client
-          Exec=/opt/frek-irc/frek_irc %U
-          Icon=frek-irc
-          Terminal=false
-          Type=Application
-          Categories=Network;Chat;IRCClient;
-          DESKTOP
-          cat > "$PKG/DEBIAN/control" <<CONTROL
-          Package: frek-irc
-          Version: ${VERSION}
-          Section: net
-          Priority: optional
-          Architecture: amd64
-          Depends: libgtk-3-0, libsecret-1-0, libjsoncpp25 | libjsoncpp24 | libjsoncpp1, libsqlite3-0
-          Maintainer: Evren Betimen <evrenbetimen@users.noreply.github.com>
-          Description: An IRCv3-native desktop IRC client
-          Frek IRC connects to IRCv3 networks over TLS, archives every message in a
-          local SQLite/FTS5 store, runs mIRC-style scripts in a sandbox and ships
-          message threads, DCC transfers and inline media previews.
-          CONTROL
-          dpkg-deb --build "$PKG" "$RUNNER_TEMP/Frek-IRC-${VERSION}-linux-x64.deb"
-
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
           echo "size=$SIZE" >> "$GITHUB_OUTPUT"
