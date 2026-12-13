@@ -56,9 +56,53 @@ class _ComposerState extends ConsumerState<Composer> {
       ref.read(appControllerProvider).settings?.uploadsEnabled ?? false;
 
   Future<void> _pickAndUpload() async {
-    final path = await _attachments.pickFile();
+    var path = await _attachments.pickFile();
+    if (!_attachments.supported) {
+      // No native picker on this platform: ask for a path instead of failing.
+      path = await _askForPath();
+    }
     if (path == null || path.isEmpty) return;
     await _upload(path);
+  }
+
+  Future<String?> _askForPath() async {
+    final input = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: FrekColors.surfaceHigh,
+        title: Text('Attach a file', style: FrekText.base.copyWith(fontSize: 14)),
+        content: SizedBox(
+          width: 420,
+          child: TextField(
+            controller: input,
+            autofocus: true,
+            style: FrekText.base.copyWith(fontSize: 12.5),
+            decoration: InputDecoration(
+              hintText: '/path/to/image.png',
+              hintStyle: FrekText.faint.copyWith(fontSize: 11.5),
+            ),
+            onSubmitted: (value) => Navigator.pop(context, value.trim()),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('Cancel', style: FrekText.dim.copyWith(fontSize: 12)),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, input.text.trim()),
+            style: FilledButton.styleFrom(
+              backgroundColor: FrekColors.accentDeep,
+              foregroundColor: FrekColors.background,
+            ),
+            child: const Text('Attach'),
+          ),
+        ],
+      ),
+    );
+    input.dispose();
+    return result;
   }
 
   Future<void> _pasteImage() async {

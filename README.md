@@ -1,10 +1,10 @@
 # Frek IRC
 
 A modern, IRCv3-native desktop IRC client — the 2027 successor to mIRC, built
-with Flutter. Phase 1 is a complete vertical slice: it connects to a live
-network over TLS, negotiates capabilities and SASL, archives every message in a
-local SQLite/FTS5 store, and gives you a three-pane macOS workspace to read it
-in.
+with Flutter. It connects to live networks over TLS, negotiates capabilities and
+SASL, archives every message in a local SQLite/FTS5 store, and gives you a
+three-pane workspace to read it in. macOS is the reference platform; Windows and
+Linux build from the same tree with platform fallbacks (see *Phase 6*).
 
 ## What is in Phase 1
 
@@ -50,7 +50,9 @@ in.
   bold/italic/underline/colour.
 - ⌘K command palette over networks, channels and full-text archive search.
 - Custom macOS window chrome: content runs under a transparent title bar, the
-  traffic lights float over the sidebar, dark appearance is forced.
+  traffic lights float over the sidebar, dark appearance is forced. Windows and
+  Linux draw an ordinary window frame instead, so nothing depends on macOS-only
+  chrome.
 - Material 3 dark theme with SF Pro typography and a hand-tuned palette.
 
 ## Running
@@ -92,8 +94,11 @@ from `#flutter`, printing the full protocol log.
 ## Where things live
 
 - Archive: `~/Library/Application Support/dev.frek.frekIrc/frek_irc/archive.sqlite`
-- SASL passwords: macOS keychain (falls back to session memory if the keychain
-  is unavailable, e.g. an unsigned debug build)
+  on macOS, `%APPDATA%\dev.frek.frekIrc\frek_irc\archive.sqlite` on Windows and
+  `~/.local/share/dev.frek.frekIrc/frek_irc/archive.sqlite` on Linux.
+- SASL passwords: `flutter_secure_storage` — the macOS keychain, DPAPI on
+  Windows, libsecret on Linux. Each falls back to session memory when the OS
+  store is unavailable (an unsigned debug build, or no secret service running).
 
 ## Phase 2 — mSL scripting
 
@@ -114,9 +119,13 @@ messages so a runaway script cannot hang the client or flood a channel.
   disk cache, Open Graph link cards with a timeout and no private-address
   fetches, and uploads to a configurable https endpoint from the attach button,
   `⌘⇧V` or a dropped file.
-- **Notifications** (`lib/notify/` + a small Swift bridge): native macOS banners
-  for mentions and private messages, click-to-focus, per-network mute,
-  do-not-disturb and a dock badge. Preferences live behind ⌘, .
+- **Notifications** (`lib/notify/`): native macOS banners through a small Swift
+  bridge, `notify-send` on Linux and a WinRT toast through PowerShell on Windows,
+  for mentions and private messages, with click-to-focus, per-network mute and
+  do-not-disturb. When the OS will not deliver one (no notification daemon, a
+  sandboxed PowerShell, notifications turned off) the app shows the same
+  notification as a banner in the window instead, so a mention is never lost.
+  The dock badge is macOS-only. Preferences live behind ⌘, .
 
 See [docs/dcc-media-notifications.md](docs/dcc-media-notifications.md) for the
 handshake details and what could only be verified by hand.
@@ -173,14 +182,45 @@ handshake details and what could only be verified by hand.
 
 `docs/msl-compatibility.md` carries the per-command, per-identifier status.
 
+## Phase 6 — Windows and Linux
+
+The same tree builds on all three desktop targets. macOS keeps its native
+behaviour; everything platform-specific sits behind a small porting layer rather
+than inside the widgets.
+
+- **Platform seams** (`lib/platform/`): `HostOs` detection, and the command line
+  each OS needs to reveal a file in its file manager or open it — `open -R` on
+  macOS, `explorer.exe /select,` on Windows, `dbus-send FileManager1.ShowItems`
+  with an `xdg-open` fallback on Linux. Attachments, transfers and installer
+  downloads all go through it.
+- **Notifications**: the Swift bridge stays for macOS; Linux uses `notify-send`
+  and Windows a WinRT toast through PowerShell, and any failure shows an in-app
+  banner instead. The commands are pure functions, so `test/platform_test.dart`
+  pins what each platform runs.
+- **Chrome and secrets**: the transparent title bar is macOS-only (Windows and
+  Linux get a normal window), and `flutter_secure_storage` picks the keychain,
+  DPAPI or libsecret per platform.
+- **Attachments**: when a platform has no file picker wired up (Linux without a
+  portal), the composer asks for a path in a dialog instead of disabling the
+  button.
+- **Runners**: `linux/` and `windows/` come from `flutter create` with the
+  display name set to *Frek IRC* and the application id `dev.frek.frekIrc`.
+- **Release artefacts**: `Frek-IRC-<version>-windows-x64.zip`,
+  `Frek-IRC-<version>-linux-x64.tar.gz` and a `.deb`, all unsigned, all listed
+  per platform in `update.json`. Both new binaries are built and their sha256
+  recorded by CI; they are not smoke-launched anywhere, which
+  [docs/releasing.md](docs/releasing.md) says outright.
+
 ## CI
 
-`.github/workflows/ci.yml` runs on every pull request and on `main`:
-`flutter analyze` and `flutter test` (live suites excluded) on `macos-latest`
-with Flutter 3.38.5, then a debug macOS build that uploads the `.app` as an
-artifact on `main`.
+`.github/workflows/ci.yml` runs on every pull request and on `main`. `flutter
+analyze` and `flutter test` (live suites excluded) on `macos-latest` with Flutter
+3.38.5 is the gate; a debug macOS build uploads the `.app` as an artifact on
+`main`, and `windows-latest` and `ubuntu-latest` each analyze, test and build a
+debug binary so a macOS-only commit cannot slip through.
 
 ## Out of scope
 
-DCC CHAT, scripted dialogs, ONTAB and socket scripting, bouncer work, app-store
-distribution, and Windows/Linux release packaging (both still compile).
+DCC CHAT and app-store distribution. Windows and Linux ship unsigned archives
+(see *Phase 6*); there is no MSI, no `.snap`, and no code signing on any
+platform.

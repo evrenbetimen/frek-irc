@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:frek_irc/app_info.dart';
+import 'package:frek_irc/platform/host_os.dart';
 import 'package:frek_irc/ui/theme.dart';
 import 'package:frek_irc/update/update_service.dart';
 
@@ -275,7 +276,9 @@ class _UpdateRow extends StatelessWidget {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                'sha256 verified · ${manifest?.version}',
+                hostOs == HostOs.macos
+                    ? 'sha256 verified · ${manifest?.version}'
+                    : 'sha256 verified · unpack it over Frek IRC',
                 style: FrekText.faint.copyWith(fontSize: 11, color: FrekColors.online),
               ),
             ),
@@ -316,7 +319,10 @@ class _UpdateRow extends StatelessWidget {
           minimumSize: Size.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
-        child: const Text('Open installer', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        child: Text(
+          hostOs == HostOs.macos ? 'Open installer' : 'Show download',
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        ),
       );
     } else {
       action = TextButton(

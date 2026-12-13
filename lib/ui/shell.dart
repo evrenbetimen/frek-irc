@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:frek_irc/data/models.dart';
 import 'package:frek_irc/state/app_controller.dart';
 import 'package:frek_irc/ui/chat_view.dart';
 import 'package:frek_irc/ui/palette.dart';
@@ -93,10 +94,87 @@ class Shell extends ConsumerWidget {
                     ),
                   if (state.paletteOpen) PaletteOverlay(compact: compact),
                   const ScriptSurfaceLayer(),
+                  if (state.notice != null) _InAppNotice(notice: state.notice!),
                 ],
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+/// Where a notification lands when the OS will not deliver one (Linux without
+/// a notification daemon, Windows without a toast identity): inside the window,
+/// with the same click-to-open behaviour.
+class _InAppNotice extends ConsumerWidget {
+  const _InAppNotice({required this.notice});
+
+  final AppNotice notice;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final controller = ref.read(appControllerProvider.notifier);
+    return Positioned(
+      top: 14,
+      right: 14,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: controller.openNotice,
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            width: 320,
+            padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+            decoration: BoxDecoration(
+              color: FrekColors.surfaceHigh,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: FrekColors.borderStrong),
+              boxShadow: const [
+                BoxShadow(color: Color(0x55000000), blurRadius: 18, offset: Offset(0, 8)),
+              ],
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(top: 1, right: 8),
+                  child: Icon(Icons.notifications_active_outlined,
+                      size: 14, color: FrekColors.accent),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        notice.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: FrekText.base.copyWith(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        notice.body,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: FrekText.faint.copyWith(fontSize: 11, height: 1.35),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Dismiss',
+                  onPressed: controller.dismissNotice,
+                  icon: const Icon(Icons.close_rounded, size: 13),
+                  color: FrekColors.textTertiary,
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                  padding: EdgeInsets.zero,
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

@@ -411,6 +411,7 @@ class AppSnapshot {
     this.activeScriptWindow,
     this.scriptSockets = const [],
     this.socketPrompt,
+    this.notice,
   });
 
   final List<NetworkView> networks;
@@ -456,6 +457,9 @@ class AppSnapshot {
   /// A script's request to open network connections, awaiting an answer.
   final ScriptSocketPrompt? socketPrompt;
 
+  /// The in-app banner shown when the OS will not deliver a notification.
+  final AppNotice? notice;
+
   NetworkView? get selectedNetwork {
     final current = selection;
     if (current == null) return null;
@@ -487,6 +491,7 @@ class AppSnapshot {
     bool? searching,
     bool? nickListVisible,
     List<ChatMessage>? recentActivity,
+    AppNotice? notice,
   }) {
     return AppSnapshot(
       networks: networks ?? this.networks,
@@ -499,6 +504,7 @@ class AppSnapshot {
       searching: searching ?? this.searching,
       nickListVisible: nickListVisible ?? this.nickListVisible,
       recentActivity: recentActivity ?? this.recentActivity,
+      notice: notice ?? this.notice,
     );
   }
 }
@@ -516,4 +522,22 @@ class ScriptSocketPrompt {
 
   /// The socket name or host the script tried to reach, shown in the prompt.
   final String purpose;
+}
+
+/// A notification the platform could not deliver, shown inside the window
+/// instead so a mention is never silently lost.
+class AppNotice {
+  const AppNotice({
+    required this.id,
+    required this.title,
+    required this.body,
+    this.payload = '',
+  });
+
+  final int id;
+  final String title;
+  final String body;
+
+  /// `networkId|target`, the same payload a native banner carries.
+  final String payload;
 }

@@ -152,6 +152,9 @@ class AppController extends Notifier<AppSnapshot> {
   String? _activeScriptWindow;
   ScriptSocketPrompt? _socketPrompt;
   Completer<bool>? _socketAnswer;
+  AppNotice? _notice;
+  int _noticeSeq = 0;
+  Timer? _noticeTimer;
   int _dccBadge = 0;
   bool _typingSent = false;
   bool _ready = false;
@@ -662,6 +665,7 @@ class AppController extends Notifier<AppSnapshot> {
         for (final manager in _scriptSocketManagers.values) ...manager.sockets,
       ],
       socketPrompt: _socketPrompt,
+      notice: _notice,
     );
   }
 
@@ -1420,11 +1424,12 @@ class AppController extends Notifier<AppSnapshot> {
     if (selected) return;
     final title = isPrivate ? '${message.nick} · private message' : '${message.nick} in ${target.name}';
     final preview = message.text.length > 160 ? '${message.text.substring(0, 160)}…' : message.text;
-    unawaited(_notifications.show(
-      title: title,
-      body: preview,
-      payload: '${runtime.id}|${target.name}',
-    ));
+    final payload = '${runtime.id}|${target.name}';
+    unawaited(_notifications.show(title: title, body: preview, payload: payload).then((delivered) {
+      // No native path (or the OS refused): show it inside the window instead,
+      // so a mention is never silently dropped on a platform without a toast.
+      if (!delivered) _showInAppNotice(title, preview, payload);
+    }));
     unawaited(_syncDockBadge());
   }
 
@@ -1439,6 +1444,34 @@ class AppController extends Notifier<AppSnapshot> {
     await _notifications.setBadge(
       _settings.notifyDockBadge ? mentions + _dccBadge : 0,
     );
+  }
+
+  void _showInAppNotice(String title, String body, String payload) {
+    if (!ref.mounted) return;
+    _notice = AppNotice(id: ++_noticeSeq, title: title, body: body, payload: payload);
+    _noticeTimer?.cancel();
+    _noticeTimer = Timer(const Duration(seconds: 8), () {
+      if (!ref.mounted) return;
+      _notice = null;
+      _publish();
+    });
+    _publish();
+  }
+
+  void dismissNotice() {
+    _noticeTimer?.cancel();
+    _notice = null;
+    _publish();
+  }
+
+  /// Opens the target a notice came from and clears the banner.
+  Future<void> openNotice() async {
+    final notice = _notice;
+    dismissNotice();
+    if (notice == null || notice.payload.isEmpty) return;
+    final parts = notice.payload.split('|');
+    if (parts.length < 2) return;
+    if (_networks.containsKey(parts[0])) await select(parts[0], parts[1]);
   }
 
   void _notifyTyping(NetworkRuntime runtime, TargetRuntime target, bool active) {

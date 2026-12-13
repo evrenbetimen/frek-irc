@@ -8,6 +8,8 @@ import 'package:frek_irc/ui/thread_pane.dart';
 import 'package:frek_irc/ui/theme.dart';
 import 'package:frek_irc/ui/welcome_view.dart';
 
+import 'package:frek_irc/ui/shell.dart';
+
 import 'support/stub_controller.dart';
 
 Widget _app(AppSnapshot snapshot, {required Size size}) {
@@ -87,6 +89,34 @@ void main() {
       expect(find.byType(ThreadPane), findsNothing);
       expect(find.text('ada'), findsWidgets);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a notification the OS will not deliver still shows in-app', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(900, 700));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appControllerProvider.overrideWith(
+              () => StubController(fixtureSnapshot().copyWith(
+                notice: const AppNotice(
+                  id: 1,
+                  title: 'ada in #frek-irc',
+                  body: 'the toast fallback works',
+                  payload: 'net1|#frek-irc',
+                ),
+              )),
+            ),
+          ],
+          child: MaterialApp(theme: buildFrekTheme(), home: const Shell()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('ada in #frek-irc'), findsOneWidget);
+      expect(find.text('the toast fallback works'), findsOneWidget);
+      expect(find.byTooltip('Dismiss'), findsOneWidget);
     });
 
     testWidgets('a tablet window at 768 dp keeps the desktop affordances', (tester) async {

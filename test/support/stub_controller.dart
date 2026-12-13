@@ -4,7 +4,7 @@ import 'package:frek_irc/irc/events.dart';
 import 'package:frek_irc/media/media_cache.dart';
 import 'package:frek_irc/state/app_controller.dart';
 
-export 'package:frek_irc/data/models.dart' show AppSnapshot, ChatMessage, NetworkView, ReplyDraft, Selection, TargetView, ThreadView;
+export 'package:frek_irc/data/models.dart' show AppNotice, AppSnapshot, ChatMessage, NetworkView, ReplyDraft, Selection, TargetView, ThreadView;
 export 'package:frek_irc/data/settings.dart' show AppSettings;
 export 'package:frek_irc/irc/events.dart' show ConnectionPhase;
 

@@ -1,6 +1,10 @@
 import 'dart:io';
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import 'package:frek_irc/platform/file_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:frek_irc/media/link_preview.dart';
@@ -103,8 +107,7 @@ class _MediaThumbState extends ConsumerState<_MediaThumb> {
   }
 
   static void _open(String path) {
-    if (!Platform.isMacOS) return;
-    Process.run('open', <String>[path]);
+    unawaited(FileManager.open(path));
   }
 }
 
@@ -123,9 +126,7 @@ class _VideoTile extends StatelessWidget {
         border: Border.all(color: FrekColors.border),
       ),
       child: InkWell(
-        onTap: () {
-          if (Platform.isMacOS) Process.run('open', <String>[path]);
-        },
+        onTap: () => unawaited(FileManager.open(path)),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
