@@ -305,7 +305,11 @@ class _TargetRow extends ConsumerWidget {
     final dim = !target.isChannel || target.joined;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
-      child: _HoverRegion(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: target.isChannel ? 'Channel ${target.name}' : 'Direct message ${target.name}',
+        child: _HoverRegion(
         builder: (hovered) => GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => controller.select(network.record.id, target.name),
@@ -372,6 +376,7 @@ class _TargetRow extends ConsumerWidget {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

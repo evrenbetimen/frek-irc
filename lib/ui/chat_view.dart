@@ -295,14 +295,18 @@ class _HeaderAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: InkResponse(
-        onTap: onTap,
-        radius: 16,
-        child: Padding(
-          padding: const EdgeInsets.all(6),
-          child: Icon(icon, size: 15, color: FrekColors.textTertiary),
+    return Semantics(
+      button: true,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        child: InkResponse(
+          onTap: onTap,
+          radius: 16,
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Icon(icon, size: 15, color: FrekColors.textTertiary),
+          ),
         ),
       ),
     );
