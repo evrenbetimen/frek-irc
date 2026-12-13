@@ -1,0 +1,1173 @@
+/// Application controller: owns the IRC clients, mirrors their events into the
+/// archive and exposes an immutable snapshot for the UI.
+library;
+
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'package:frek_irc/data/database.dart';
+import 'package:frek_irc/data/models.dart';
+import 'package:frek_irc/irc/client.dart';
+import 'package:frek_irc/irc/events.dart';
+import 'package:frek_irc/irc/formatting.dart';
+import 'package:frek_irc/irc/sasl.dart';
+import 'package:frek_irc/state/secure_store.dart';
+
+class TargetRuntime {
+  TargetRuntime({required this.name, required this.isChannel});
+
+  final String name;
+  final bool isChannel;
+
+  List<ChatMessage> messages = <ChatMessage>[];
+  List<IrcMemberSnapshot> members = <IrcMemberSnapshot>[];
+  String topic = '';
+  String? topicSetBy;
+  int unread = 0;
+  int mentions = 0;
+  bool joined = false;
+  bool hasMore = false;
+  bool loadingOlder = false;
+  final Set<String> typing = <String>{};
+  bool historyLoaded = false;
+
+  String get key => name.toLowerCase();
+
+  TargetView toView() => TargetView(
+        name: name,
+        messages: List<ChatMessage>.unmodifiable(messages),
+        members: members,
+        topic: topic,
+        topicSetBy: topicSetBy,
+        unread: unread,
+        mentions: mentions,
+        joined: joined,
+        isChannel: isChannel,
+        hasMoreHistory: hasMore,
+        typing: typing.toList(growable: false),
+      );
+}
+
+class NetworkRuntime {
+  NetworkRuntime({required this.record, required this.channels});
+
+  NetworkRecord record;
+  List<ChannelRecord> channels;
+  IrcClient? client;
+  StreamSubscription<IrcEvent>? subscription;
+
+  ConnectionPhase phase = ConnectionPhase.idle;
+  String currentNick = '';
+  String serverName = '';
+  String? networkName;
+  String? error;
+  Duration? retryIn;
+  Set<String> caps = <String>{};
+
+  final Map<String, TargetRuntime> targets = <String, TargetRuntime>{};
+  final List<String> order = <String>[];
+  final List<ChatMessage> serverLog = <ChatMessage>[];
+
+  String get id => record.id;
+
+  TargetRuntime target(String name) {
+    final key = name.toLowerCase();
+    final existing = targets[key];
+    if (existing != null) return existing;
+    final runtime = TargetRuntime(name: name, isChannel: _channelish(name));
+    targets[key] = runtime;
+    order.add(key);
+    return runtime;
+  }
+
+  static bool _channelish(String name) =>
+      name.startsWith('#') || name.startsWith('&') || name.startsWith('+') || name.startsWith('!');
+
+  NetworkView toView() => NetworkView(
+        record: record,
+        phase: phase,
+        currentNick: currentNick.isEmpty ? record.nick : currentNick,
+        serverName: serverName,
+        networkName: networkName,
+        error: error,
+        retryIn: retryIn,
+        targets: [
+          for (final key in order)
+            if (targets[key] != null) targets[key]!.toView(),
+        ],
+        enabledCaps: caps,
+        serverMessages: serverLog,
+      );
+}
+
+class AppController extends Notifier<AppSnapshot> {
+  late final ArchiveDatabase _db;
+  late final SecretStore _secrets;
+  final Map<String, NetworkRuntime> _networks = <String, NetworkRuntime>{};
+  final Map<String, List<String>> _composerHistory = <String, List<String>>{};
+  final Map<String, List<SearchHit>> _searchHitsByTarget = <String, List<SearchHit>>{};
+  Selection? _selection;
+  bool _paletteOpen = false;
+  String _searchQuery = '';
+  List<ChatMessage> _searchResults = <ChatMessage>[];
+  List<ChatMessage> _recentActivity = <ChatMessage>[];
+  bool _searching = false;
+  Timer? _publishTimer;
+  Timer? _typingTimer;
+  bool _typingSent = false;
+  bool _ready = false;
+  bool _secureAvailable = true;
+  bool _nickListVisible = true;
+  int _searchToken = 0;
+
+  static const int _memoryWindow = 2000;
+
+  @override
+  AppSnapshot build() {
+    _db = ref.watch(archiveProvider);
+    _secrets = ref.watch(secretStoreProvider);
+    ref.onDispose(_shutdown);
+    Future<void>.microtask(_bootstrap);
+    return const AppSnapshot();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Bootstrap
+  // ---------------------------------------------------------------------------
+
+  Future<void> _bootstrap() async {
+    _secureAvailable = _secrets.available;
+    final networks = await _db.loadNetworks();
+    final channels = await _db.loadChannels();
+
+    if (networks.isEmpty) {
+      final seeded = await _seedDefaults();
+      networks.addAll(seeded.networks);
+      channels.addAll(seeded.channels);
+    }
+
+    for (final record in networks) {
+      final runtime = NetworkRuntime(
+        record: record,
+        channels: channels.where((channel) => channel.networkId == record.id).toList(),
+      );
+      for (final channel in runtime.channels) {
+        runtime.target(channel.name);
+      }
+      _networks[record.id] = runtime;
+      await _restoreReadState(runtime);
+    }
+
+    _ready = true;
+    final firstNetwork = _networks.values.isEmpty ? null : _networks.values.first;
+    if (firstNetwork != null && firstNetwork.order.isNotEmpty) {
+      await select(firstNetwork.id, firstNetwork.targets[firstNetwork.order.first]!.name);
+    }
+    _publish();
+
+    for (final runtime in _networks.values) {
+      if (runtime.record.autoConnect) {
+        unawaited(connectNetwork(runtime.id));
+      }
+    }
+  }
+
+  Future<void> _restoreReadState(NetworkRuntime runtime) async {
+    final counts = await _db.unreadCounts(runtime.id);
+    final lines = await _db.unreadLines(runtime.id);
+    counts.forEach((key, value) {
+      final target = runtime.targets[key];
+      if (target != null) target.unread = value;
+    });
+    for (final line in lines) {
+      final target = runtime.targets[line.targetKey];
+      if (target == null) continue;
+      if (_isMentionText(runtime, line.nick, line.text)) target.mentions++;
+    }
+  }
+
+  Future<({List<NetworkRecord> networks, List<ChannelRecord> channels})> _seedDefaults() async {
+    final now = DateTime.now().microsecondsSinceEpoch;
+    final network = NetworkRecord(
+      id: 'net-libera-$now',
+      name: 'Libera.Chat',
+      host: 'irc.libera.chat',
+      port: 6697,
+      nick: 'frek_guest',
+      altNick: 'frek_guest_',
+      realName: 'Frek IRC user',
+      autoConnect: true,
+    );
+    await _db.saveNetwork(network);
+    final channels = <ChannelRecord>[
+      ChannelRecord(id: 'chan-frek-$now', networkId: network.id, name: '#frek-irc', sortOrder: 0),
+      ChannelRecord(id: 'chan-flutter-$now', networkId: network.id, name: '#flutter', sortOrder: 1),
+    ];
+    for (final channel in channels) {
+      await _db.saveChannel(channel);
+    }
+    await _db.setSetting('seeded', '1');
+    return (networks: [network], channels: channels);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Snapshot plumbing
+  // ---------------------------------------------------------------------------
+
+  void _publish() {
+    _publishTimer?.cancel();
+    _publishTimer = null;
+    if (!ref.mounted) return;
+    state = AppSnapshot(
+      networks: [for (final runtime in _networks.values) runtime.toView()],
+      selection: _selection,
+      ready: _ready,
+      paletteOpen: _paletteOpen,
+      secureStorageAvailable: _secureAvailable,
+      searchResults: _searchResults,
+      searchQuery: _searchQuery,
+      searching: _searching,
+      nickListVisible: _nickListVisible,
+      recentActivity: _recentActivity,
+    );
+  }
+
+  void _schedulePublish() {
+    if (_publishTimer != null) return;
+    _publishTimer = Timer(const Duration(milliseconds: 40), _publish);
+  }
+
+  void _shutdown() {
+    _publishTimer?.cancel();
+    _typingTimer?.cancel();
+    for (final runtime in _networks.values) {
+      runtime.subscription?.cancel();
+      runtime.client?.dispose();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Connections
+  // ---------------------------------------------------------------------------
+
+  Future<void> connectNetwork(String networkId) async {
+    final runtime = _networks[networkId];
+    if (runtime == null) return;
+    final existing = runtime.client;
+    if (existing != null) {
+      await existing.dispose();
+      runtime.client = null;
+      runtime.subscription?.cancel();
+      runtime.subscription = null;
+    }
+    final password = await _secrets.readPassword(networkId);
+    final client = IrcClient(config: runtime.record.toClientConfig(password: password));
+    runtime.client = client;
+    runtime.phase = ConnectionPhase.connecting;
+    runtime.error = null;
+    runtime.subscription = client.events.listen((event) => _onEvent(runtime, event));
+    _publish();
+    await client.connect();
+  }
+
+  Future<void> disconnectNetwork(String networkId) async {
+    final runtime = _networks[networkId];
+    if (runtime == null) return;
+    await runtime.client?.disconnect();
+    runtime.phase = ConnectionPhase.disconnected;
+    _publish();
+  }
+
+  void _onEvent(NetworkRuntime runtime, IrcEvent event) {
+    switch (event) {
+      case PhaseEvent():
+        runtime.phase = event.phase;
+        runtime.error = event.detail;
+        runtime.retryIn = event.retryIn;
+        if (event.phase == ConnectionPhase.connected) runtime.error = null;
+      case LoggedInEvent():
+        runtime.currentNick = event.nick;
+        runtime.serverName = event.serverName;
+        runtime.networkName = event.networkName.isEmpty ? runtime.record.name : event.networkName;
+        runtime.caps = event.enabledCapabilities;
+        _joinConfiguredChannels(runtime);
+      case IsupportEvent():
+        final network = event.tokens['NETWORK'];
+        if (network != null && network.isNotEmpty) runtime.networkName = network;
+      case CapabilitiesEvent():
+        runtime.caps = event.enabled;
+      case ChatEvent():
+        final message = ChatMessage(
+          networkId: runtime.id,
+          target: event.target,
+          nick: event.nick,
+          text: event.text,
+          kind: switch (event.kind) {
+            ChatKind.message => MessageKind.message,
+            ChatKind.action => MessageKind.action,
+            ChatKind.notice => MessageKind.notice,
+            ChatKind.server => MessageKind.server,
+          },
+          time: event.time,
+          msgId: event.msgid,
+          replyTo: event.replyTo,
+          account: event.account,
+          isHistory: event.isHistory,
+          isSelf: event.isSelf,
+          tags: event.tags,
+        );
+        _ingest(runtime, event.target, message);
+      case JoinEvent():
+        final target = runtime.target(event.channel);
+        if (event.isSelf) {
+          target.joined = true;
+          runtime.currentNick = event.nick;
+        }
+        _mergeMember(target, event.nick, account: event.account);
+        _ingest(
+          runtime,
+          event.channel,
+          _eventMessage(runtime, event.channel, event.nick, 'joined',
+              account: event.account, time: event.time, isSelf: event.isSelf, event: 'join'),
+        );
+      case PartEvent():
+        final target = runtime.target(event.channel);
+        _removeMember(target, event.nick);
+        if (event.isSelf) target.joined = false;
+        _ingest(
+          runtime,
+          event.channel,
+          _eventMessage(runtime, event.channel, event.nick,
+              event.reason.isEmpty ? 'left' : 'left · ${event.reason}',
+              time: event.time, isSelf: event.isSelf, event: 'part'),
+        );
+      case QuitEvent():
+        for (final target in runtime.targets.values) {
+          if (_removeMember(target, event.nick)) {
+            _ingest(
+              runtime,
+              target.name,
+              _eventMessage(runtime, target.name, event.nick,
+                  event.reason.isEmpty ? 'quit' : 'quit · ${event.reason}',
+                  time: event.time, isSelf: event.isSelf, event: 'quit'),
+            );
+          }
+        }
+      case KickEvent():
+        final target = runtime.target(event.channel);
+        _removeMember(target, event.nick);
+        if (event.isSelf) target.joined = false;
+        _ingest(
+          runtime,
+          event.channel,
+          _eventMessage(runtime, event.channel, event.nick,
+              'was kicked by ${event.by}${event.reason.isEmpty ? '' : ' · ${event.reason}'}',
+              time: event.time, isSelf: event.isSelf, event: 'kick'),
+        );
+      case NickChangeEvent():
+        for (final target in runtime.targets.values) {
+          final index = target.members.indexWhere((member) => member.nick == event.oldNick);
+          if (index >= 0) {
+            final members = List<IrcMemberSnapshot>.of(target.members);
+            members[index] = IrcMemberSnapshot(
+              nick: event.newNick,
+              modes: members[index].modes,
+              away: members[index].away,
+              account: members[index].account,
+            );
+            target.members = members;
+          }
+        }
+        if (event.isSelf) runtime.currentNick = event.newNick;
+        final channel = _channelForNick(runtime, event.oldNick);
+        if (channel != null) {
+          _ingest(
+            runtime,
+            channel,
+            _eventMessage(runtime, channel, event.oldNick, 'is now known as ${event.newNick}',
+                time: event.time, isSelf: event.isSelf, event: 'nick'),
+          );
+        }
+      case ModeEvent():
+        if (!event.target.startsWith('#') && !event.target.startsWith('&')) {
+          final changes = event.changes.map((change) => change.toString()).join(' ');
+          _logServer(runtime, event.by, 'set mode $changes on ${event.target}');
+          break;
+        }
+        final changes = event.changes.map((change) => change.toString()).join(' ');
+        _ingest(
+          runtime,
+          event.target,
+          _eventMessage(runtime, event.target, event.by, 'set mode $changes',
+              time: event.time, event: 'mode'),
+        );
+      case TopicEvent():
+        final target = runtime.target(event.channel);
+        target.topic = event.topic;
+        target.topicSetBy = event.by;
+        if (!event.isInitial) {
+          _ingest(
+            runtime,
+            event.channel,
+            _eventMessage(runtime, event.channel, event.by ?? 'server',
+                'changed the topic to “${event.topic}”',
+                time: event.time, event: 'topic'),
+          );
+        }
+      case MembersEvent():
+        final target = runtime.target(event.channel);
+        target.members = [
+          for (final member in event.members)
+            IrcMemberSnapshot(
+              nick: member.nick,
+              modes: member.modes,
+              away: member.away,
+              account: member.account,
+            ),
+        ];
+      case AwayEvent():
+        for (final target in runtime.targets.values) {
+          final index = target.members.indexWhere((member) => member.nick == event.nick);
+          if (index >= 0) {
+            final members = List<IrcMemberSnapshot>.of(target.members);
+            members[index] = IrcMemberSnapshot(
+              nick: members[index].nick,
+              modes: members[index].modes,
+              away: event.away,
+              account: members[index].account,
+            );
+            target.members = members;
+          }
+        }
+      case ServerNoticeEvent():
+        final line = ChatMessage(
+          networkId: runtime.id,
+          target: '*server*',
+          nick: runtime.serverName.isEmpty ? runtime.record.name : runtime.serverName,
+          text: event.text,
+          kind: MessageKind.server,
+          time: DateTime.now().toUtc(),
+        );
+        runtime.serverLog.add(line);
+        if (runtime.serverLog.length > 400) runtime.serverLog.removeAt(0);
+        if (event.text.toLowerCase().contains('error') ||
+            (event.numeric != null && event.numeric! >= 400 && event.numeric! < 500)) {
+          runtime.error = event.text;
+        }
+      case SaslEvent():
+        final line = ChatMessage(
+          networkId: runtime.id,
+          target: '*server*',
+          nick: 'sasl',
+          text: switch (event.outcome) {
+            SaslOutcome.success => 'authenticated${event.account == null ? '' : ' as ${event.account}'}',
+            SaslOutcome.failed => 'failed: ${event.detail ?? 'unknown error'}',
+            SaslOutcome.aborted => 'aborted',
+          },
+          kind: MessageKind.server,
+          time: DateTime.now().toUtc(),
+        );
+        runtime.serverLog.add(line);
+      case TypingEvent():
+        final target = runtime.targets[event.target.toLowerCase()];
+        if (target == null || event.nick == runtime.currentNick) break;
+        if (event.state == 'active') {
+          target.typing.add(event.nick);
+          Timer(const Duration(seconds: 7), () {
+            target.typing.remove(event.nick);
+            _schedulePublish();
+          });
+        } else {
+          target.typing.remove(event.nick);
+        }
+      case ReactionEvent():
+      case ReadMarkerEvent():
+      case TagMessageEvent():
+      case RawEvent():
+        break;
+    }
+    _schedulePublish();
+  }
+
+  void _logServer(NetworkRuntime runtime, String nick, String text) {
+    runtime.serverLog.add(ChatMessage(
+      networkId: runtime.id,
+      target: '*server*',
+      nick: nick,
+      text: text,
+      kind: MessageKind.server,
+      time: DateTime.now().toUtc(),
+    ));
+    if (runtime.serverLog.length > 400) runtime.serverLog.removeAt(0);
+  }
+
+  ChatMessage _eventMessage(
+    NetworkRuntime runtime,
+    String target,
+    String nick,
+    String text, {
+    required DateTime time,
+    required String event,
+    bool isSelf = false,
+    String? account,
+  }) {
+    return ChatMessage(
+      networkId: runtime.id,
+      target: target,
+      nick: nick,
+      text: text,
+      kind: MessageKind.event,
+      event: event,
+      time: time,
+      isSelf: isSelf,
+      account: account,
+    );
+  }
+
+  void _ingest(NetworkRuntime runtime, String targetName, ChatMessage message) {
+    if (targetName.isEmpty) return;
+    final selfNick = runtime.currentNick.isEmpty ? runtime.record.nick : runtime.currentNick;
+    if (targetName.toLowerCase() == selfNick.toLowerCase()) {
+      // Server-side notices and mode changes addressed to us belong in the
+      // server log, never in a direct message window with ourselves.
+      _logServer(runtime, message.nick, message.text);
+      return;
+    }
+    final target = runtime.target(targetName);
+    final selected = _selection != null &&
+        _selection!.networkId == runtime.id &&
+        _selection!.target.toLowerCase() == target.key;
+    final chatLike = message.kind == MessageKind.message ||
+        message.kind == MessageKind.action ||
+        message.kind == MessageKind.notice;
+    final messages = List<ChatMessage>.of(target.messages)..add(message);
+    if (messages.length > _memoryWindow) {
+      messages.removeRange(0, messages.length - _memoryWindow);
+      target.hasMore = true;
+    }
+    target.messages = messages;
+    if (chatLike && !message.isSelf && !selected) {
+      target.unread++;
+      if (_isMentionText(runtime, message.nick, message.text)) target.mentions++;
+    }
+    if (selected && chatLike && !message.isSelf) {
+      unawaited(_db.markRead(
+        networkId: runtime.id,
+        targetKey: target.key,
+        at: message.time,
+      ));
+    }
+    unawaited(_db.insertMessage(message));
+  }
+
+  bool _isMentionText(NetworkRuntime runtime, String nick, String text) {
+    final me = runtime.currentNick.isEmpty ? runtime.record.nick : runtime.currentNick;
+    if (me.isEmpty) return false;
+    final plain = IrcFormatting.strip(text);
+    final pattern = RegExp(
+      '(^|[^A-Za-z0-9_\\[\\]\\\\`^{}|-])${RegExp.escape(me)}([^A-Za-z0-9_\\[\\]\\\\`^{}|-]|\$)',
+      caseSensitive: false,
+    );
+    return pattern.hasMatch(plain);
+  }
+
+  bool _mergeMember(TargetRuntime target, String nick, {String? account}) {
+    final existing = target.members.indexWhere((member) => member.nick == nick);
+    if (existing >= 0) return false;
+    target.members = [
+      ...target.members,
+      IrcMemberSnapshot(nick: nick, account: account),
+    ];
+    return true;
+  }
+
+  bool _removeMember(TargetRuntime target, String nick) {
+    final index = target.members.indexWhere((member) => member.nick == nick);
+    if (index < 0) return false;
+    final members = List<IrcMemberSnapshot>.of(target.members)..removeAt(index);
+    target.members = members;
+    return true;
+  }
+
+  String? _channelForNick(NetworkRuntime runtime, String nick) {
+    for (final target in runtime.targets.values) {
+      if (!target.isChannel) continue;
+      if (target.members.any((member) => member.nick == nick)) return target.name;
+    }
+    return null;
+  }
+
+  void _joinConfiguredChannels(NetworkRuntime runtime) {
+    final client = runtime.client;
+    if (client == null) return;
+    for (final channel in runtime.channels) {
+      if (!channel.autoJoin) continue;
+      runtime.target(channel.name);
+      client.join(channel.name);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Selection, history and read state
+  // ---------------------------------------------------------------------------
+
+  Future<void> select(String networkId, String target) async {
+    final runtime = _networks[networkId];
+    if (runtime == null) return;
+    final view = runtime.target(target);
+    _selection = Selection(networkId: networkId, target: view.name);
+    if (!view.historyLoaded) {
+      view.historyLoaded = true;
+      if (view.messages.isEmpty) {
+        final rows = await _db.recentMessages(
+          networkId: networkId,
+          targetKey: view.key,
+          limit: 400,
+        );
+        view.messages = rows;
+        view.hasMore = rows.length >= 400;
+      }
+    }
+    view.unread = 0;
+    view.mentions = 0;
+    view.typing.clear();
+    await _db.markRead(
+      networkId: networkId,
+      targetKey: view.key,
+      at: DateTime.now().toUtc(),
+    );
+    _searchResults = <ChatMessage>[];
+    _searchQuery = '';
+    _publish();
+  }
+
+  Future<void> loadOlder() async {
+    final current = _selection;
+    if (current == null) return;
+    final runtime = _networks[current.networkId];
+    if (runtime == null) return;
+    final target = runtime.targets[current.target.toLowerCase()];
+    if (target == null || target.loadingOlder || !target.hasMore) return;
+    target.loadingOlder = true;
+    _schedulePublish();
+    final earliest = target.messages.isEmpty ? null : target.messages.first.time;
+    final rows = await _db.recentMessages(
+      networkId: current.networkId,
+      targetKey: target.key,
+      limit: 200,
+      beforeTime: earliest?.millisecondsSinceEpoch,
+    );
+    target.messages = [...rows, ...target.messages];
+    target.hasMore = rows.length >= 200;
+    target.loadingOlder = false;
+    _publish();
+  }
+
+  Future<void> markSelectionRead() async {
+    final current = _selection;
+    if (current == null) return;
+    final runtime = _networks[current.networkId];
+    if (runtime == null) return;
+    final target = runtime.targets[current.target.toLowerCase()];
+    if (target == null) return;
+    target.unread = 0;
+    target.mentions = 0;
+    await _db.markRead(
+      networkId: current.networkId,
+      targetKey: target.key,
+      at: DateTime.now().toUtc(),
+    );
+    _schedulePublish();
+  }
+
+  void clearTarget() {
+    final current = _selection;
+    if (current == null) return;
+    final runtime = _networks[current.networkId];
+    final target = runtime?.targets[current.target.toLowerCase()];
+    if (target == null) return;
+    target.messages = <ChatMessage>[];
+    _publish();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sending
+  // ---------------------------------------------------------------------------
+
+  List<String> composerHistory(String networkId, String target) =>
+      _composerHistory['$networkId/${target.toLowerCase()}'] ?? const [];
+
+  Future<void> sendMessage(String raw) async {
+    final current = _selection;
+    if (current == null) return;
+    final runtime = _networks[current.networkId];
+    if (runtime == null) return;
+    final target = runtime.targets[current.target.toLowerCase()];
+    if (target == null) return;
+    final text = raw.trimRight();
+    if (text.trim().isEmpty) return;
+
+    final history = _composerHistory.putIfAbsent(
+      '${current.networkId}/${target.key}',
+      () => <String>[],
+    );
+    if (history.isEmpty || history.last != text) {
+      history.add(text);
+      if (history.length > 100) history.removeAt(0);
+    }
+
+    _notifyTyping(runtime, target, false);
+
+    if (text.startsWith('/')) {
+      await _handleCommand(runtime, target, text.substring(1));
+      return;
+    }
+
+    final client = runtime.client;
+    if (!target.isChannel && !target.joined) {
+      // A direct message window is always "open".
+    } else if (target.isChannel && !target.joined) {
+      client?.join(target.name);
+    }
+    client?.privmsg(target.name, text);
+    if (client == null || !client.hasCapability('echo-message')) {
+      _ingest(
+        runtime,
+        target.name,
+        ChatMessage(
+          networkId: runtime.id,
+          target: target.name,
+          nick: runtime.currentNick.isEmpty ? runtime.record.nick : runtime.currentNick,
+          text: text,
+          time: DateTime.now().toUtc(),
+          isSelf: true,
+        ),
+      );
+    }
+    _publish();
+  }
+
+  Future<void> _handleCommand(NetworkRuntime runtime, TargetRuntime target, String input) async {
+    final space = input.indexOf(' ');
+    final command = (space < 0 ? input : input.substring(0, space)).toLowerCase();
+    final rest = space < 0 ? '' : input.substring(space + 1).trim();
+    final client = runtime.client;
+
+    void serverNotice(String text) {
+      runtime.serverLog.add(ChatMessage(
+        networkId: runtime.id,
+        target: '*server*',
+        nick: 'frek',
+        text: text,
+        kind: MessageKind.server,
+        time: DateTime.now().toUtc(),
+      ));
+      if (runtime.serverLog.length > 400) runtime.serverLog.removeAt(0);
+    }
+
+    switch (command) {
+      case 'join':
+        final parts = rest.split(RegExp(r'\s+'));
+        final channel = parts.first;
+        if (channel.isEmpty) return;
+        final key = parts.length > 1 ? parts[1] : null;
+        final normalized = channel.startsWith('#') || channel.startsWith('&') ? channel : '#$channel';
+        await addChannel(runtime.id, normalized, joinNow: false);
+        client?.join(normalized, key: key);
+        await select(runtime.id, normalized);
+      case 'part':
+        final channel = rest.isEmpty ? target.name : rest.split(' ').first;
+        client?.part(channel);
+        final parted = runtime.targets[channel.toLowerCase()];
+        if (parted != null) parted.joined = false;
+      case 'hop':
+        client?.part(target.name, reason: 'hopping');
+        client?.join(target.name);
+      case 'msg':
+      case 'query':
+        final parts = rest.split(' ');
+        if (parts.length < 2) return;
+        final nick = parts.first;
+        final body = rest.substring(nick.length + 1);
+        final dm = runtime.target(nick)..historyLoaded = true;
+        await select(runtime.id, nick);
+        client?.privmsg(nick, body);
+        if (client == null || !client.hasCapability('echo-message')) {
+          _ingest(
+            runtime,
+            nick,
+            ChatMessage(
+              networkId: runtime.id,
+              target: nick,
+              nick: runtime.currentNick.isEmpty ? runtime.record.nick : runtime.currentNick,
+              text: body,
+              time: DateTime.now().toUtc(),
+              isSelf: true,
+            ),
+          );
+        }
+        dm.unread = 0;
+      case 'me':
+        client?.action(target.name, rest);
+        if (client == null || !client.hasCapability('echo-message')) {
+          _ingest(
+            runtime,
+            target.name,
+            ChatMessage(
+              networkId: runtime.id,
+              target: target.name,
+              nick: runtime.currentNick.isEmpty ? runtime.record.nick : runtime.currentNick,
+              text: rest,
+              kind: MessageKind.action,
+              time: DateTime.now().toUtc(),
+              isSelf: true,
+            ),
+          );
+        }
+      case 'notice':
+        final parts = rest.split(' ');
+        if (parts.length < 2) return;
+        client?.notice(parts.first, rest.substring(parts.first.length + 1));
+      case 'nick':
+        if (rest.isEmpty) return;
+        client?.setNick(rest);
+      case 'topic':
+        final spaceIndex = rest.indexOf(' ');
+        if (spaceIndex < 0) {
+          if (rest.isNotEmpty) client?.setTopic(target.name, rest);
+          return;
+        }
+        final channel = rest.substring(0, spaceIndex);
+        final topic = rest.substring(spaceIndex + 1);
+        client?.setTopic(runtime.target(channel).name, topic);
+      case 'away':
+        client?.away(rest.isEmpty ? null : rest);
+        serverNotice(rest.isEmpty ? 'Away status cleared' : 'Away: $rest');
+      case 'quit':
+        await disconnectNetwork(runtime.id);
+      case 'raw':
+      case 'quote':
+        if (rest.isNotEmpty) client?.raw(rest);
+      case 'whois':
+        if (rest.isNotEmpty) client?.whois(rest);
+      case 'kick':
+        final parts = rest.split(' ');
+        if (parts.length < 2) return;
+        client?.kick(parts.first, parts[1],
+            reason: parts.length > 2 ? parts.sublist(2).join(' ') : '');
+      case 'invite':
+        if (rest.isNotEmpty) client?.invite(target.name, rest);
+      case 'clear':
+        clearTarget();
+      case 'close':
+        closeTarget();
+      case 'monitor':
+        if (rest.isNotEmpty) client?.monitorAdd(rest.split(' '));
+      case 'help':
+        serverNotice(
+          'Commands: /join /part /hop /msg /query /me /notice /nick /topic /away /quit '
+          '/raw /whois /kick /invite /clear /close /monitor',
+        );
+      default:
+        serverNotice('Unknown command /$command — try /help');
+    }
+    _publish();
+  }
+
+  void _notifyTyping(NetworkRuntime runtime, TargetRuntime target, bool active) {
+    final client = runtime.client;
+    if (client == null || !client.hasCapability('draft/typing')) return;
+    if (active == _typingSent) return;
+    _typingSent = active;
+    _typingTimer?.cancel();
+    client.typing(target.name, active);
+    if (active) {
+      _typingTimer = Timer(const Duration(seconds: 4), () {
+        _typingSent = false;
+        client.typing(target.name, false);
+      });
+    }
+  }
+
+  void composerChanged() {
+    final current = _selection;
+    if (current == null) return;
+    final runtime = _networks[current.networkId];
+    final target = runtime?.targets[current.target.toLowerCase()];
+    if (runtime == null || target == null) return;
+    _notifyTyping(runtime, target, true);
+  }
+
+  void closeTarget() {
+    final current = _selection;
+    if (current == null) return;
+    final runtime = _networks[current.networkId];
+    if (runtime == null) return;
+    final target = runtime.targets[current.target.toLowerCase()];
+    if (target == null) return;
+    runtime.targets.remove(target.key);
+    runtime.order.remove(target.key);
+    if (runtime.order.isNotEmpty) {
+      _selection = Selection(networkId: runtime.id, target: runtime.targets[runtime.order.first]!.name);
+    } else {
+      _selection = null;
+    }
+    _publish();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Network and channel management
+  // ---------------------------------------------------------------------------
+
+  Future<NetworkRecord> addNetwork({
+    required String name,
+    required String host,
+    required int port,
+    required bool tls,
+    required bool allowInvalidCertificate,
+    required String nick,
+    String? altNick,
+    String? realName,
+    String? saslAccount,
+    SaslMechanism? saslMechanism,
+    String? password,
+    bool autoConnect = true,
+    bool connectNow = false,
+  }) async {
+    final id = 'net-${DateTime.now().microsecondsSinceEpoch}';
+    final record = NetworkRecord(
+      id: id,
+      name: name.isEmpty ? host : name,
+      host: host,
+      port: port,
+      tls: tls,
+      allowInvalidCertificate: allowInvalidCertificate,
+      nick: nick,
+      altNick: altNick,
+      realName: realName,
+      saslAccount: saslAccount,
+      saslMechanism: saslMechanism,
+      autoConnect: autoConnect,
+      sortOrder: _networks.length,
+    );
+    await _db.saveNetwork(record);
+    if (password != null && password.isNotEmpty) {
+      await _secrets.writePassword(id, password);
+    }
+    final runtime = NetworkRuntime(record: record, channels: <ChannelRecord>[]);
+    _networks[id] = runtime;
+    _publish();
+    if (connectNow || autoConnect) {
+      unawaited(connectNetwork(id));
+    }
+    return record;
+  }
+
+  Future<void> updateNetwork(
+    NetworkRecord record, {
+    String? password,
+    bool reconnect = false,
+  }) async {
+    await _db.saveNetwork(record);
+    if (password != null) {
+      if (password.isEmpty) {
+        await _secrets.deletePassword(record.id);
+      } else {
+        await _secrets.writePassword(record.id, password);
+      }
+    }
+    final runtime = _networks[record.id];
+    if (runtime != null) {
+      runtime.record = record;
+      runtime.channels = runtime.channels;
+    }
+    _publish();
+    if (reconnect && runtime != null) {
+      await connectNetwork(record.id);
+    }
+  }
+
+  Future<void> removeNetwork(String id) async {
+    final runtime = _networks.remove(id);
+    await runtime?.client?.dispose();
+    await runtime?.subscription?.cancel();
+    await _secrets.deletePassword(id);
+    await _db.deleteNetwork(id);
+    if (_selection?.networkId == id) {
+      _selection = _networks.isEmpty
+          ? null
+          : Selection(
+              networkId: _networks.values.first.id,
+              target: _networks.values.first.targets.isEmpty
+                  ? '*server*'
+                  : _networks.values.first.targets.values.first.name,
+            );
+    }
+    _publish();
+  }
+
+  Future<void> addChannel(
+    String networkId,
+    String name, {
+    bool autoJoin = true,
+    bool joinNow = true,
+  }) async {
+    final runtime = _networks[networkId];
+    if (runtime == null) return;
+    final normalized = name.startsWith('#') || name.startsWith('&') ? name : '#$name';
+    if (runtime.channels.any((channel) => channel.name.toLowerCase() == normalized.toLowerCase())) {
+      return;
+    }
+    final record = ChannelRecord(
+      id: 'chan-${DateTime.now().microsecondsSinceEpoch}',
+      networkId: networkId,
+      name: normalized,
+      autoJoin: autoJoin,
+      sortOrder: runtime.channels.length,
+    );
+    await _db.saveChannel(record);
+    runtime.channels = [...runtime.channels, record];
+    runtime.target(normalized);
+    if (joinNow && autoJoin && runtime.client?.phase == ConnectionPhase.connected) {
+      runtime.client?.join(normalized);
+    }
+    _publish();
+  }
+
+  Future<void> removeChannel(String networkId, String channelId) async {
+    final runtime = _networks[networkId];
+    if (runtime == null) return;
+    final index = runtime.channels.indexWhere((item) => item.id == channelId);
+    if (index < 0) return;
+    await _db.deleteChannel(channelId);
+    runtime.channels = runtime.channels.where((item) => item.id != channelId).toList();
+    _publish();
+  }
+
+  Future<void> setChannelAutoJoin(String networkId, String channelId, bool autoJoin) async {
+    final runtime = _networks[networkId];
+    if (runtime == null) return;
+    final index = runtime.channels.indexWhere((item) => item.id == channelId);
+    if (index < 0) return;
+    final updated = runtime.channels[index].copyWith(autoJoin: autoJoin);
+    await _db.saveChannel(updated);
+    runtime.channels = [...runtime.channels]..[index] = updated;
+    _publish();
+  }
+
+  Future<void> openDirectMessage(String networkId, String nick) async {
+    await select(networkId, nick);
+  }
+
+  Future<void> sendRaw(String networkId, String line) async {
+    _networks[networkId]?.client?.raw(line);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Palette and search
+  // ---------------------------------------------------------------------------
+
+  void openPalette() {
+    _paletteOpen = true;
+    _publish();
+    unawaited(_loadRecentActivity());
+  }
+
+  Future<void> _loadRecentActivity() async {
+    final rows = await _db.recentActivity(limit: 8);
+    if (!ref.mounted) return;
+    _recentActivity = rows;
+    if (_paletteOpen && _searchQuery.isEmpty) _publish();
+  }
+
+  void closePalette() {
+    _paletteOpen = false;
+    _searchQuery = '';
+    _searchResults = <ChatMessage>[];
+    _publish();
+  }
+
+  void togglePalette() => _paletteOpen ? closePalette() : openPalette();
+
+  void toggleNickList() {
+    _nickListVisible = !_nickListVisible;
+    _publish();
+  }
+
+  Future<void> search(String query) async {
+    _searchQuery = query;
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      _searchResults = <ChatMessage>[];
+      _searching = false;
+      _publish();
+      return;
+    }
+    final token = ++_searchToken;
+    _searching = true;
+    _publish();
+    final hits = await _db.search(trimmed, limit: 60);
+    if (token != _searchToken || !ref.mounted) return;
+    _searchResults = hits.map((hit) => hit.message).toList();
+    _searching = false;
+    _publish();
+  }
+
+  /// Jump to a message found by the palette.
+  Future<void> revealMessage(ChatMessage message) async {
+    await select(message.networkId, message.target);
+    _paletteOpen = false;
+    _publish();
+  }
+
+  List<String> get networkIds => _networks.keys.toList();
+
+  NetworkRuntime? runtimeFor(String networkId) => _networks[networkId];
+
+  List<SearchHit> searchHits(String targetKey) => _searchHitsByTarget[targetKey] ?? const [];
+
+  Future<bool> hasPassword(String networkId) async {
+    final value = await _secrets.readPassword(networkId);
+    return value != null && value.isNotEmpty;
+  }
+
+  /// Test seam: inject archived messages without a server.
+  void ingestForTest(NetworkRuntime runtime, String target, ChatMessage message) =>
+      _ingest(runtime, target, message);
+
+  Future<void> reloadAll() async {
+    final networks = await _db.loadNetworks();
+    for (final record in networks) {
+      final runtime = _networks[record.id];
+      runtime?.record = record;
+    }
+    _publish();
+  }
+
+  Future<void> reconnectAll() async {
+    for (final runtime in _networks.values) {
+      if (runtime.record.autoConnect) {
+        await connectNetwork(runtime.id);
+      }
+    }
+  }
+
+  int get maxNetworks => 32;
+
+  static int get randomId => Random().nextInt(1 << 32);
+}
+
+final archiveProvider = Provider<ArchiveDatabase>((ref) {
+  throw StateError('archiveProvider must be overridden at app start');
+});
+
+final secretStoreProvider = Provider<SecretStore>((ref) => KeychainSecretStore());
+
+final appControllerProvider =
+    NotifierProvider<AppController, AppSnapshot>(AppController.new);
+
+final selectionProvider = Provider<Selection?>((ref) {
+  return ref.watch(appControllerProvider).selection;
+});

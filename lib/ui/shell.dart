@@ -1,0 +1,88 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'package:frek_irc/state/app_controller.dart';
+import 'package:frek_irc/ui/chat_view.dart';
+import 'package:frek_irc/ui/palette.dart';
+import 'package:frek_irc/ui/sidebar.dart';
+import 'package:frek_irc/ui/theme.dart';
+
+class Shell extends ConsumerWidget {
+  const Shell({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(appControllerProvider);
+    final controller = ref.read(appControllerProvider.notifier);
+
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): controller.togglePalette,
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): controller.togglePalette,
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (ref.read(appControllerProvider).paletteOpen) {
+            controller.closePalette();
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyJ, meta: true): () {
+          final snapshot = ref.read(appControllerProvider);
+          final network = snapshot.selectedNetwork;
+          if (network == null || network.targets.isEmpty) return;
+          final index = network.targets.indexWhere(
+            (target) => target.key == snapshot.selection?.target.toLowerCase(),
+          );
+          final next = network.targets[(index + 1) % network.targets.length];
+          controller.select(network.record.id, next.name);
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: FrekColors.background,
+          body: Stack(
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Sidebar(),
+                  Expanded(
+                    child: state.ready
+                        ? const ChatView()
+                        : const _LoadingWorkspace(),
+                  ),
+                ],
+              ),
+              if (state.paletteOpen) const PaletteOverlay(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LoadingWorkspace extends StatelessWidget {
+  const _LoadingWorkspace();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: FrekColors.background,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 1.6, color: FrekColors.accent),
+            ),
+            const SizedBox(height: 14),
+            Text('Opening the archive…', style: FrekText.faint),
+          ],
+        ),
+      ),
+    );
+  }
+}
