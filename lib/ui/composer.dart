@@ -450,11 +450,22 @@ class _Toolbar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          _FormatButton(label: 'B', tooltip: 'Bold (⌘B style)', bold: true, onTap: () => onFormat('\x02')),
-          _FormatButton(label: 'I', tooltip: 'Italic', italic: true, onTap: () => onFormat('\x1D')),
-          _FormatButton(label: 'U', tooltip: 'Underline', underline: true, onTap: () => onFormat('\x1F')),
-          _ColorButton(colors: _colors, onPick: onColor),
-          _FormatButton(label: 'ab', tooltip: 'Monospace', mono: true, onTap: () => onFormat('\x11')),
+          // At 390 dp five format buttons and two attach buttons leave no room
+          // for the hint, so the formats collapse into one menu and colours move
+          // into it. Nothing is lost; it is one tap deeper.
+          if (compact)
+            _FormatMenu(
+              onFormat: onFormat,
+              onColor: onColor,
+              colors: _colors,
+            )
+          else ...[
+            _FormatButton(label: 'B', tooltip: 'Bold (⌘B style)', bold: true, onTap: () => onFormat('\x02')),
+            _FormatButton(label: 'I', tooltip: 'Italic', italic: true, onTap: () => onFormat('\x1D')),
+            _FormatButton(label: 'U', tooltip: 'Underline', underline: true, onTap: () => onFormat('\x1F')),
+            _ColorButton(colors: _colors, onPick: onColor),
+            _FormatButton(label: 'ab', tooltip: 'Monospace', mono: true, onTap: () => onFormat('\x11')),
+          ],
           const SizedBox(width: 4),
           if (uploading)
             const Padding(
@@ -489,10 +500,15 @@ class _Toolbar extends StatelessWidget {
               ),
             ),
           ],
-          const Spacer(),
-          Text(
-            disabled ? 'offline' : hint,
-            style: FrekText.faint.copyWith(fontSize: 10.5),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              disabled ? 'offline' : hint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+              style: FrekText.faint.copyWith(fontSize: 10.5),
+            ),
           ),
           if (!compact) ...[
             const SizedBox(width: 12),
@@ -501,6 +517,80 @@ class _Toolbar extends StatelessWidget {
             Text('⇧↵ newline', style: FrekText.faint.copyWith(fontSize: 10.5)),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// The compact format affordance: one button that opens the format and colour
+/// commands, so the composer keeps its hint and its attach button at 390 dp.
+class _FormatMenu extends StatelessWidget {
+  const _FormatMenu({
+    required this.onFormat,
+    required this.onColor,
+    required this.colors,
+  });
+
+  final ValueChanged<String> onFormat;
+  final ValueChanged<int> onColor;
+  final List<int> colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      tooltip: 'Formatting',
+      padding: EdgeInsets.zero,
+      position: PopupMenuPosition.over,
+      color: FrekTokens.overlay,
+      onSelected: (value) {
+        if (value.startsWith('colour:')) {
+          onColor(int.parse(value.substring(7)));
+          return;
+        }
+        switch (value) {
+          case 'bold':
+            onFormat('\x02');
+          case 'italic':
+            onFormat('\x1D');
+          case 'underline':
+            onFormat('\x1F');
+          case 'mono':
+            onFormat('\x11');
+        }
+      },
+      itemBuilder: (context) => [
+        const PopupMenuItem(value: 'bold', height: 34, child: Text('Bold')),
+        const PopupMenuItem(value: 'italic', height: 34, child: Text('Italic')),
+        const PopupMenuItem(value: 'underline', height: 34, child: Text('Underline')),
+        const PopupMenuItem(value: 'mono', height: 34, child: Text('Monospace')),
+        PopupMenuItem(
+          enabled: false,
+          height: 30,
+          child: Row(
+            children: [
+              for (final colour in colors)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: InkResponse(
+                    onTap: () => onColor(colour),
+                    radius: 10,
+                    child: Container(
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        color: Color(IrcFormatting.resolveColor(colour)),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        child: Icon(Icons.text_format_rounded, size: 15, color: FrekColors.textTertiary),
       ),
     );
   }
