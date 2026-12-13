@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frek_irc/state/app_controller.dart';
 import 'package:frek_irc/ui/chat_view.dart';
 import 'package:frek_irc/ui/palette.dart';
+import 'package:frek_irc/ui/scripts_page.dart';
 import 'package:frek_irc/ui/sidebar.dart';
 import 'package:frek_irc/ui/theme.dart';
 
@@ -20,6 +21,12 @@ class Shell extends ConsumerWidget {
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): controller.togglePalette,
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): controller.togglePalette,
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true, shift: true): () {
+          showScriptsDialog(context, ref);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true): () {
+          showScriptsDialog(context, ref);
+        },
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (ref.read(appControllerProvider).paletteOpen) {
             controller.closePalette();
