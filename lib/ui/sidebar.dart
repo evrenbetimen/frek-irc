@@ -5,6 +5,7 @@ import 'package:frek_irc/data/models.dart';
 import 'package:frek_irc/irc/events.dart';
 import 'package:frek_irc/state/app_controller.dart';
 import 'package:frek_irc/ui/network_editor.dart';
+import 'package:frek_irc/ui/scripts_page.dart';
 import 'package:frek_irc/ui/theme.dart';
 
 class Sidebar extends ConsumerWidget {
@@ -51,6 +52,11 @@ class Sidebar extends ConsumerWidget {
                     icon: Icons.add_rounded,
                     tooltip: 'Add network',
                     onTap: () => showNetworkEditor(context, ref),
+                  ),
+                  _HeaderAction(
+                    icon: Icons.code_rounded,
+                    tooltip: 'Scripts',
+                    onTap: () => showScriptsDialog(context, ref),
                   ),
                   _HeaderAction(
                     icon: Icons.tune_rounded,

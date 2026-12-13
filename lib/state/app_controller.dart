@@ -3,9 +3,11 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'package:frek_irc/data/database.dart';
 import 'package:frek_irc/data/models.dart';
@@ -13,6 +15,9 @@ import 'package:frek_irc/irc/client.dart';
 import 'package:frek_irc/irc/events.dart';
 import 'package:frek_irc/irc/formatting.dart';
 import 'package:frek_irc/irc/sasl.dart';
+import 'package:frek_irc/script/msl_host.dart';
+import 'package:frek_irc/state/network_script_host.dart';
+import 'package:frek_irc/state/script_service.dart';
 import 'package:frek_irc/state/secure_store.dart';
 
 class TargetRuntime {
@@ -116,6 +121,7 @@ class AppController extends Notifier<AppSnapshot> {
   bool _searching = false;
   Timer? _publishTimer;
   Timer? _typingTimer;
+  late final ScriptService _scripts;
   bool _typingSent = false;
   bool _ready = false;
   bool _secureAvailable = true;
@@ -128,9 +134,99 @@ class AppController extends Notifier<AppSnapshot> {
   AppSnapshot build() {
     _db = ref.watch(archiveProvider);
     _secrets = ref.watch(secretStoreProvider);
+    _scripts = ScriptService(
+      hostFactory: (networkId) => NetworkScriptHost(this, networkId),
+      db: _db,
+    );
     ref.onDispose(_shutdown);
     Future<void>.microtask(_bootstrap);
     return const AppSnapshot();
+  }
+
+  /// The mSL script layer, shared by the Scripts page and every network.
+  ScriptService get scriptService => _scripts;
+
+  NetworkRuntime? networkRuntime(String networkId) => _networks[networkId];
+
+  Selection? get currentSelection => _selection;
+
+  void clearTargetMessages(String networkId, String targetName) {
+    final target = _networks[networkId]?.targets[targetName.toLowerCase()];
+    if (target == null) return;
+    target.messages = <ChatMessage>[];
+    _publish();
+  }
+
+  void closeTargetByName(String networkId, String targetName) {
+    final runtime = _networks[networkId];
+    final target = runtime?.targets[targetName.toLowerCase()];
+    if (runtime == null || target == null) return;
+    runtime.targets.remove(target.key);
+    runtime.order.remove(target.key);
+    if (_selection != null &&
+        _selection!.networkId == networkId &&
+        _selection!.target.toLowerCase() == target.key) {
+      _selection = runtime.order.isEmpty
+          ? null
+          : Selection(
+              networkId: networkId,
+              target: runtime.targets[runtime.order.first]!.name,
+            );
+    }
+    _publish();
+  }
+
+  /// Mirrors an outbound script message into the archive when the server will
+  /// not echo it back.
+  void scriptNoteOutgoing(
+    String networkId,
+    String targetName,
+    String text, {
+    MessageKind kind = MessageKind.message,
+  }) {
+    final runtime = _networks[networkId];
+    if (runtime == null) return;
+    final client = runtime.client;
+    if (client != null && client.hasCapability('echo-message')) return;
+    _ingest(
+      runtime,
+      targetName,
+      ChatMessage(
+        networkId: runtime.id,
+        target: targetName,
+        nick: runtime.currentNick.isEmpty ? runtime.record.nick : runtime.currentNick,
+        text: text,
+        kind: kind,
+        time: DateTime.now().toUtc(),
+        isSelf: true,
+      ),
+    );
+    _publish();
+  }
+
+  /// Shows a script's `/echo` output in a window or the server log.
+  void scriptEcho(String networkId, String text, {String? window}) {
+    final runtime = _networks[networkId];
+    if (runtime == null) return;
+    final targetName = window ?? '*server*';
+    if (targetName == '*server*' || targetName.isEmpty) {
+      _logServer(runtime, 'script', text);
+      _publish();
+      return;
+    }
+    _ingest(
+      runtime,
+      targetName,
+      ChatMessage(
+        networkId: runtime.id,
+        target: targetName,
+        nick: 'script',
+        text: text,
+        kind: MessageKind.server,
+        time: DateTime.now().toUtc(),
+      ),
+    );
+    _publish();
   }
 
   // ---------------------------------------------------------------------------
@@ -139,6 +235,7 @@ class AppController extends Notifier<AppSnapshot> {
 
   Future<void> _bootstrap() async {
     _secureAvailable = _secrets.available;
+    await _loadScripts();
     final networks = await _db.loadNetworks();
     final channels = await _db.loadChannels();
 
@@ -172,6 +269,16 @@ class AppController extends Notifier<AppSnapshot> {
         unawaited(connectNetwork(runtime.id));
       }
     }
+  }
+
+  Future<void> _loadScripts() async {
+    try {
+      final support = await getApplicationSupportDirectory();
+      _scripts.filesDirectory = Directory('${support.path}${Platform.pathSeparator}script-files');
+    } catch (_) {
+      _scripts.filesDirectory = null;
+    }
+    await _scripts.load();
   }
 
   Future<void> _restoreReadState(NetworkRuntime runtime) async {
@@ -246,6 +353,7 @@ class AppController extends Notifier<AppSnapshot> {
       runtime.subscription?.cancel();
       runtime.client?.dispose();
     }
+    _scripts.dispose();
   }
 
   // ---------------------------------------------------------------------------
@@ -281,6 +389,7 @@ class AppController extends Notifier<AppSnapshot> {
   }
 
   void _onEvent(NetworkRuntime runtime, IrcEvent event) {
+    unawaited(_dispatchScript(runtime, event));
     switch (event) {
       case PhaseEvent():
         runtime.phase = event.phase;
@@ -725,6 +834,11 @@ class AppController extends Notifier<AppSnapshot> {
       return;
     }
 
+    if (!_scripts.allowInput(runtime.id, target.name, text)) {
+      _publish();
+      return;
+    }
+
     final client = runtime.client;
     if (!target.isChannel && !target.joined) {
       // A direct message window is always "open".
@@ -868,12 +982,25 @@ class AppController extends Notifier<AppSnapshot> {
       case 'help':
         serverNotice(
           'Commands: /join /part /hop /msg /query /me /notice /nick /topic /away /quit '
-          '/raw /whois /kick /invite /clear /close /monitor',
+          '/raw /whois /kick /invite /clear /close /monitor, plus your own mSL aliases',
         );
       default:
+        if (_scripts.runAliasCommand(runtime.id, target.name, input)) {
+          _publish();
+          return;
+        }
         serverNotice('Unknown command /$command — try /help');
     }
     _publish();
+  }
+
+  Future<void> _dispatchScript(NetworkRuntime runtime, IrcEvent event) async {
+    if (!_scripts.loaded) return;
+    try {
+      _scripts.dispatch(runtime.id, event);
+    } catch (error) {
+      _scripts.log.add(MslLogLevel.error, 'frek.mrc', 'script failed on ${event.runtimeType}: $error');
+    }
   }
 
   void _notifyTyping(NetworkRuntime runtime, TargetRuntime target, bool active) {
@@ -1170,4 +1297,8 @@ final appControllerProvider =
 
 final selectionProvider = Provider<Selection?>((ref) {
   return ref.watch(appControllerProvider).selection;
+});
+
+final scriptServiceProvider = Provider<ScriptService>((ref) {
+  return ref.watch(appControllerProvider.notifier).scriptService;
 });
