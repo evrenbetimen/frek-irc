@@ -154,6 +154,7 @@ class AppController extends Notifier<AppSnapshot> {
   Completer<bool>? _socketAnswer;
   AppNotice? _notice;
   int _noticeSeq = 0;
+  int _idSeq = 0;
   Timer? _noticeTimer;
   int _dccBadge = 0;
   bool _typingSent = false;
@@ -1534,7 +1535,7 @@ class AppController extends Notifier<AppSnapshot> {
     bool autoConnect = true,
     bool connectNow = false,
   }) async {
-    final id = 'net-${DateTime.now().microsecondsSinceEpoch}';
+    final id = 'net-${DateTime.now().microsecondsSinceEpoch}-${_idSeq++}';
     final record = NetworkRecord(
       id: id,
       name: name.isEmpty ? host : name,
@@ -1619,7 +1620,7 @@ class AppController extends Notifier<AppSnapshot> {
       return;
     }
     final record = ChannelRecord(
-      id: 'chan-${DateTime.now().microsecondsSinceEpoch}',
+      id: 'chan-${DateTime.now().microsecondsSinceEpoch}-${_idSeq++}',
       networkId: networkId,
       name: normalized,
       autoJoin: autoJoin,

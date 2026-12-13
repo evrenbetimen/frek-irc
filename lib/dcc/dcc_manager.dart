@@ -451,25 +451,25 @@ class DccManager extends ChangeNotifier {
         },
       );
 
-      if (transfer.state == DccState.cancelled) {
-        await _release(transfer.id);
-        return;
-      }
-      if (transfer.transferred < offer.size) {
-        if (transfer.state != DccState.failed) {
-          transfer.state = DccState.failed;
-          transfer.error ??= 'transfer ended after ${formatBytes(transfer.transferred)}';
+      if (transfer.state != DccState.cancelled) {
+        if (transfer.transferred < offer.size) {
+          if (transfer.state != DccState.failed) {
+            transfer.state = DccState.failed;
+            transfer.error ??= 'transfer ended after ${formatBytes(transfer.transferred)}';
+          }
+        } else {
+          transfer.state = DccState.completed;
         }
-      } else {
-        transfer.state = DccState.completed;
       }
-      await channel.close();
       notifyListeners();
     } catch (error) {
       transfer.state = transfer.state == DccState.cancelled ? DccState.cancelled : DccState.failed;
       transfer.error = '$error';
       notifyListeners();
     } finally {
+      // Every terminal state releases the partial file and the socket: on
+      // Windows an open handle keeps the half-written file locked, so a retry
+      // or a delete of the download folder fails.
       await listener?.close();
       await _release(transfer.id);
     }

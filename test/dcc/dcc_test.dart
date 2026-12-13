@@ -326,6 +326,18 @@ void main() {
       )!.id);
       await sender.cancel(transfer.id);
       expect(transfer.state, DccState.cancelled);
+      // Cancelling has to close both ends' files: a handle left open keeps the
+      // half-written download locked on Windows, where unlink is not enough.
+      await _until(() {
+        try {
+          for (final entity in dir.listSync()) {
+            entity.deleteSync(recursive: true);
+          }
+          return true;
+        } on FileSystemException {
+          return false;
+        }
+      }, 'both ends to release their files');
     });
   });
 
