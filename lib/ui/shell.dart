@@ -9,6 +9,7 @@ import 'package:frek_irc/ui/preferences_page.dart';
 import 'package:frek_irc/ui/scripts_page.dart';
 import 'package:frek_irc/ui/transfers_page.dart';
 import 'package:frek_irc/ui/sidebar.dart';
+import 'package:frek_irc/ui/welcome_view.dart';
 import 'package:frek_irc/ui/theme.dart';
 
 class Shell extends ConsumerWidget {
@@ -75,17 +76,20 @@ class Shell extends ConsumerWidget {
                   : null,
               body: Stack(
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (!compact) const Sidebar(),
-                      Expanded(
-                        child: state.ready
-                            ? const ChatView()
-                            : const _LoadingWorkspace(),
-                      ),
-                    ],
-                  ),
+                  if (state.ready && state.networks.isEmpty)
+                    const WelcomeView()
+                  else
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (!compact) const Sidebar(),
+                        Expanded(
+                          child: state.ready
+                              ? const ChatView()
+                              : const _LoadingWorkspace(),
+                        ),
+                      ],
+                    ),
                   if (state.paletteOpen) PaletteOverlay(compact: compact),
                 ],
               ),

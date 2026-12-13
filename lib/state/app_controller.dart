@@ -534,12 +534,6 @@ class AppController extends Notifier<AppSnapshot> {
     final networks = await _db.loadNetworks();
     final channels = await _db.loadChannels();
 
-    if (networks.isEmpty) {
-      final seeded = await _seedDefaults();
-      networks.addAll(seeded.networks);
-      channels.addAll(seeded.channels);
-    }
-
     for (final record in networks) {
       final runtime = NetworkRuntime(
         record: record,
@@ -601,28 +595,28 @@ class AppController extends Notifier<AppSnapshot> {
     }
   }
 
-  Future<({List<NetworkRecord> networks, List<ChannelRecord> channels})> _seedDefaults() async {
-    final now = DateTime.now().microsecondsSinceEpoch;
-    final network = NetworkRecord(
-      id: 'net-libera-$now',
-      name: 'Libera.Chat',
-      host: 'irc.libera.chat',
-      port: 6697,
-      nick: 'frek_guest',
-      altNick: 'frek_guest_',
-      realName: 'Frek IRC user',
-      autoConnect: true,
-    );
-    await _db.saveNetwork(network);
-    final channels = <ChannelRecord>[
-      ChannelRecord(id: 'chan-frek-$now', networkId: network.id, name: '#frek-irc', sortOrder: 0),
-      ChannelRecord(id: 'chan-flutter-$now', networkId: network.id, name: '#flutter', sortOrder: 1),
-    ];
-    for (final channel in channels) {
-      await _db.saveChannel(channel);
-    }
-    await _db.setSetting('seeded', '1');
-    return (networks: [network], channels: channels);
+  /// The welcome screen's one-click path: Libera.Chat over TLS with #frek-irc,
+  /// auto-connect and auto-join so the next launch just works.
+  Future<void> startOnLibera() async {
+    final existing = _networks.values
+        .where((runtime) => runtime.record.host == 'irc.libera.chat')
+        .firstOrNull;
+    final record = existing?.record ??
+        await addNetwork(
+          name: 'Libera.Chat',
+          host: 'irc.libera.chat',
+          port: 6697,
+          tls: true,
+          allowInvalidCertificate: false,
+          nick: 'frek_guest',
+          altNick: 'frek_guest_',
+          realName: 'Frek IRC user',
+          autoConnect: true,
+          connectNow: true,
+        );
+    await addChannel(record.id, '#frek-irc');
+    await select(record.id, '#frek-irc');
+    if (existing != null) await connectNetwork(record.id);
   }
 
   // ---------------------------------------------------------------------------
@@ -1182,8 +1176,7 @@ class AppController extends Notifier<AppSnapshot> {
       if (client != null && client.hasCapability('draft/reply')) {
         replyTo = draft.msgId;
       } else {
-        // No tag support: quote inline so the conversation still reads right.
-        outgoing = '> ${draft.nick}: ${draft.preview}\n$text';
+        outgoing = draft.quote(text);
       }
     }
     client?.privmsg(target.name, outgoing, replyTo: replyTo);

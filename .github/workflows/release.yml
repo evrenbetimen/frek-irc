@@ -1,0 +1,188 @@
+name: Release
+
+# Cutting a release: bump the version in pubspec.yaml, tag it, push the tag.
+#   git tag v0.4.0 && git push origin v0.4.0
+# See docs/releasing.md for the full checklist.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: 3.38.5
+
+jobs:
+  macos:
+    name: build macOS release (unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Cache pub
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache
+            .dart_tool
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-${{ runner.os }}-
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            macos/Pods
+          key: pods-${{ runner.os }}-${{ hashFiles('macos/Podfile.lock') }}
+          restore-keys: pods-${{ runner.os }}-
+
+      - name: Resolve the version
+        id: version
+        run: |
+          set -euo pipefail
+          NAME=$(grep '^version:' pubspec.yaml | sed 's/^version: *//; s/+.*//')
+          BUILD=$(grep '^version:' pubspec.yaml | sed -n 's/.*+\([0-9]*\)$/\1/p')
+          BUILD=${BUILD:-1}
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            if [ "$TAG_VERSION" != "$NAME" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match pubspec version $NAME"
+              exit 1
+            fi
+          fi
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "tag=v$NAME" >> "$GITHUB_OUTPUT"
+          echo "Releasing $NAME ($BUILD) from ${GITHUB_SHA}"
+
+      - name: Install packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test --reporter expanded --exclude-tags live
+
+      # Signing is deliberately not wired up yet: the DMG ships unsigned and
+      # About says so. To sign and notarise, add the certificate and the
+      # notarytool credentials as repository secrets and uncomment this block.
+      #
+      # - name: Import the Developer ID certificate
+      #   env:
+      #     MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+      #     MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      #   run: |
+      #     echo "$MACOS_CERTIFICATE_P12" | base64 --decode > /tmp/cert.p12
+      #     security create-keychain -p actions build.keychain
+      #     security default-keychain -s build.keychain
+      #     security unlock-keychain -p actions build.keychain
+      #     security import /tmp/cert.p12 -k build.keychain -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+      #     security set-key-partition-list -S apple-tool:,apple: -s -k actions build.keychain
+      #
+      # - name: Sign
+      #   env:
+      #     MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      #   run: |
+      #     codesign --deep --force --options runtime \
+      #       --sign "$MACOS_SIGN_IDENTITY" \
+      #       --entitlements macos/Runner/Release.entitlements \
+      #       "build/macos/Build/Products/Release/Frek IRC.app"
+
+      - name: Build
+        run: |
+          flutter build macos --release \
+            --dart-define=FREK_VERSION=${{ steps.version.outputs.name }} \
+            --dart-define=FREK_BUILD=${{ steps.version.outputs.build }} \
+            --dart-define=FREK_GIT_SHA=${{ github.sha }}
+
+      - name: Package the DMG
+        id: dmg
+        run: |
+          set -euo pipefail
+          APP="build/macos/Build/Products/Release/Frek IRC.app"
+          STAGE="$RUNNER_TEMP/dmg"
+          NAME="Frek-IRC-${{ steps.version.outputs.name }}"
+          rm -rf "$STAGE" && mkdir -p "$STAGE"
+          cp -R "$APP" "$STAGE/"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create \
+            -volname "Frek IRC ${{ steps.version.outputs.name }}" \
+            -srcfolder "$STAGE" \
+            -fs HFS+ \
+            -format UDZO \
+            -ov \
+            "$RUNNER_TEMP/$NAME.dmg"
+          SHA=$(shasum -a 256 "$RUNNER_TEMP/$NAME.dmg" | awk '{print $1}')
+          SIZE=$(stat -f%z "$RUNNER_TEMP/$NAME.dmg")
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          echo "DMG $NAME.dmg sha256 $SHA ($SIZE bytes)"
+
+      - name: Write the update manifest
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+          BUILD: ${{ steps.version.outputs.build }}
+          SHA: ${{ steps.dmg.outputs.sha256 }}
+          SIZE: ${{ steps.dmg.outputs.size }}
+          DMG_NAME: ${{ steps.dmg.outputs.name }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, pathlib
+
+          manifest = {
+              "version": os.environ["VERSION"],
+              "build": int(os.environ["BUILD"]),
+              "url": (
+                  f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/"
+                  f"{os.environ['TAG']}/{os.environ['DMG_NAME']}.dmg"
+              ),
+              "sha256": os.environ["SHA"],
+              "size": int(os.environ["SIZE"]),
+              "published_at": datetime.datetime.now(datetime.timezone.utc)
+                  .replace(microsecond=0)
+                  .isoformat()
+                  .replace("+00:00", "Z"),
+              "notes": "Unsigned build. See docs/releasing.md for the Gatekeeper note.",
+          }
+          pathlib.Path("update.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DMG_NAME: ${{ steps.dmg.outputs.name }}
+        run: |
+          set -euo pipefail
+          cp "$RUNNER_TEMP/$DMG_NAME.dmg" .
+          NOTES="Unsigned build — see the Gatekeeper note in the DMG description or docs/releasing.md."
+          NOTES+=$'\n\n'"sha256: \`${{ steps.dmg.outputs.sha256 }}\`"
+          gh release create "${{ steps.version.outputs.tag }}" \
+            "./$DMG_NAME.dmg#Frek IRC ${{ steps.version.outputs.name }} (unsigned)" \
+            "update.json#update manifest" \
+            --title "Frek IRC ${{ steps.version.outputs.name }}" \
+            --notes "$NOTES" \
+            ${{ github.event_name == 'workflow_dispatch' && '--draft' || '' }}

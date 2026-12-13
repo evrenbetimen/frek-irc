@@ -358,6 +358,10 @@ class ReplyDraft {
     final flat = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     return flat.length > 120 ? '${flat.substring(0, 120)}…' : flat;
   }
+
+  /// The reply body for servers without `draft/reply`: a one-line quote so the
+  /// conversation still reads as a thread.
+  String quote(String body) => '> $nick: $preview\n$body';
 }
 
 /// A message and every reply underneath it, for the thread pane.
