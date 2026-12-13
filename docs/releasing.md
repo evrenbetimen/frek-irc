@@ -83,6 +83,36 @@ tarball.
 Running the workflow from *Actions › Release › Run workflow* builds everything
 and opens the release as a **draft**, which is how a dry run is done.
 
+## Publishing when Actions cannot run
+
+The workflow is the normal path, but a release can also be finished by hand when
+Actions is unavailable — an exhausted minutes budget, a billing hold, an outage.
+A release run that built every platform but never reached `publish` still leaves
+its artefacts downloadable, and `tool/publish_release.sh` does the rest:
+
+```bash
+tool/publish_release.sh --version 0.6.0 --build 6 --tag v0.6.0 --run 49107442036
+```
+
+It downloads the run's `release-*` artefacts, reads each one back (the tarball
+must contain `./frek_irc`, the zip `frek_irc.exe`, the `.deb` its binary and
+`control`, the DMG must verify), writes `update.json` in exactly the shape the
+publish job writes, creates the release (or uploads to it if it already exists)
+and then re-reads the release over the API to confirm every asset the manifest
+names is attached at the size it claims. `--dry-run` does everything except
+publish, and `--artifacts <dir>` works from artefacts already on disk instead of
+a run. It needs `gh` and `python3`; the `.deb` is only fully parsed where
+`dpkg-deb` exists, and the DMG only where `hdiutil` does.
+
+This is how v0.6.0 was published: run 49107442036 built macOS, Windows and Linux
+successfully, the publish job was never scheduled by the account's billing state,
+and the release was finished from the run's three artefacts.
+
+The repository is public, so `releases/latest/download/update.json` resolves
+without a token and the About panel's update check works against the real
+release. A private repository would not: GitHub does not serve release downloads
+anonymously, and the feed would return 404.
+
 ## Build metadata in the app
 
 The About panel shows `version (build) · sha`. Those values come from
