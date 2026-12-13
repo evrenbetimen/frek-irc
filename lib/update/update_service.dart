@@ -249,12 +249,17 @@ class UpdateService {
     this.currentVersion = AppInfo.version,
     this.currentBuild = AppInfo.build,
     this.timeout = const Duration(seconds: 10),
-  });
+    HostOs? os,
+  }) : _os = os;
 
   final String manifestUrl;
   final String currentVersion;
   final int currentBuild;
   final Duration timeout;
+  final HostOs? _os;
+
+  /// The platform this service is packaging for; the real app takes the host.
+  HostOs get os => _os ?? hostOs;
 
   /// Returns the manifest only when it is newer than this build, so a stale
   /// feed never nags.
@@ -284,7 +289,7 @@ class UpdateService {
         );
       }
       final body = await response.transform(utf8.decoder).join().timeout(timeout);
-      final manifest = UpdateManifest.parse(body);
+      final manifest = UpdateManifest.parse(body, os: os);
       return UpdateResult(status: UpdateStatus.available, manifest: manifest);
     } on TimeoutException {
       return const UpdateResult(status: UpdateStatus.failed, message: 'The release feed timed out.');

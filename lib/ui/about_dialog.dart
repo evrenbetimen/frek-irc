@@ -183,6 +183,7 @@ class _AboutPanelState extends State<AboutPanel> {
               padding: const EdgeInsets.fromLTRB(22, 14, 22, 4),
               child: _UpdateRow(
                 result: _result,
+                os: _service.os,
                 busy: _busy,
                 onCheck: _busy ? null : _check,
                 onDownload: manifest == null || _busy ? null : () => _download(manifest),
@@ -225,6 +226,7 @@ class _AboutPanelState extends State<AboutPanel> {
 class _UpdateRow extends StatelessWidget {
   const _UpdateRow({
     required this.result,
+    required this.os,
     required this.busy,
     required this.onCheck,
     required this.onDownload,
@@ -232,6 +234,7 @@ class _UpdateRow extends StatelessWidget {
   });
 
   final UpdateResult result;
+  final HostOs os;
   final bool busy;
   final VoidCallback? onCheck;
   final VoidCallback? onDownload;
@@ -276,7 +279,7 @@ class _UpdateRow extends StatelessWidget {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                hostOs == HostOs.macos
+                os == HostOs.macos
                     ? 'sha256 verified · ${manifest?.version}'
                     : 'sha256 verified · unpack it over Frek IRC',
                 style: FrekText.faint.copyWith(fontSize: 11, color: FrekColors.online),
@@ -320,7 +323,7 @@ class _UpdateRow extends StatelessWidget {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
         child: Text(
-          hostOs == HostOs.macos ? 'Open installer' : 'Show download',
+          os == HostOs.macos ? 'Open installer' : 'Show download',
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
         ),
       );
