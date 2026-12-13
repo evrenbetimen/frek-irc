@@ -2,152 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:frek_irc/data/models.dart';
-import 'package:frek_irc/data/settings.dart';
-import 'package:frek_irc/irc/events.dart';
-import 'package:frek_irc/media/media_cache.dart';
 import 'package:frek_irc/state/app_controller.dart';
 import 'package:frek_irc/ui/chat_view.dart';
 import 'package:frek_irc/ui/thread_pane.dart';
 import 'package:frek_irc/ui/theme.dart';
 import 'package:frek_irc/ui/welcome_view.dart';
 
-/// A controller with a fixed snapshot, so layout tests never touch a database,
-/// a socket or a socket-adjacent timer.
-class StubController extends AppController {
-  StubController(this.fixture);
-
-  final AppSnapshot fixture;
-  final List<String> sentReplies = <String>[];
-  int closeThreadCalls = 0;
-  int cancelReplyCalls = 0;
-
-  @override
-  AppSnapshot build() => fixture;
-
-  @override
-  MediaCache? get mediaCache => null;
-
-  @override
-  Future<void> consumeJump() async {}
-
-  @override
-  void composerChanged() {}
-
-  @override
-  Future<void> sendMessage(String raw) async {}
-
-  @override
-  Future<void> sendThreadReply(String text) async => sentReplies.add(text);
-
-  @override
-  ChatMessage? messageByMsgId(String networkId, String targetName, String msgId) => null;
-
-  @override
-  Future<void> openThread(ChatMessage message) async {}
-
-  @override
-  void closeThread() {
-    closeThreadCalls++;
-  }
-
-  @override
-  void startReply(ChatMessage message) {}
-
-  @override
-  void cancelReply() {
-    cancelReplyCalls++;
-  }
-
-  @override
-  void requestJump(String msgId) {}
-
-  @override
-  Future<void> loadOlder() async {}
-
-  @override
-  void toggleNickList() {}
-
-  @override
-  void openPalette() {}
-
-  @override
-  Future<void> openDirectMessage(String networkId, String nick) async {}
-}
-
-const _networkId = 'net1';
-
-ChatMessage _message({
-  required String nick,
-  required String text,
-  int minute = 0,
-  String? msgId,
-  String replyTo = '',
-  bool isSelf = false,
-}) {
-  return ChatMessage(
-    networkId: _networkId,
-    target: '#frek-irc',
-    nick: nick,
-    text: text,
-    time: DateTime.utc(2026, 12, 13, 10, minute),
-    msgId: msgId,
-    replyTo: replyTo,
-    isSelf: isSelf,
-  );
-}
-
-AppSnapshot _snapshot({
-  ThreadView? thread,
-  ReplyDraft? replyDraft,
-  String? focusedMessageId,
-}) {
-  const record = NetworkRecord(
-    id: _networkId,
-    name: 'Libera.Chat',
-    host: 'irc.libera.chat',
-    nick: 'frek',
-    autoConnect: true,
-  );
-  final messages = <ChatMessage>[
-    _message(nick: 'ada', text: 'anyone using threads?', msgId: 'root-1'),
-    _message(nick: 'bob', text: 'yes, over draft/reply', minute: 1, msgId: 'reply-1', replyTo: 'root-1'),
-    _message(nick: 'cleo', text: 'and the local archive keeps them', minute: 2),
-    _message(nick: 'frek', text: 'I can jump to the root', minute: 3, isSelf: true),
-  ];
-  return AppSnapshot(
-    networks: [
-      NetworkView(
-        record: record,
-        phase: ConnectionPhase.connected,
-        currentNick: 'frek',
-        serverName: 'libera.chat',
-        networkName: 'Libera.Chat',
-        targets: [
-          TargetView(
-            name: '#frek-irc',
-            messages: messages,
-            members: const [
-              IrcMemberSnapshot(nick: 'ada'),
-              IrcMemberSnapshot(nick: 'bob', modes: {'o'}),
-              IrcMemberSnapshot(nick: 'cleo', away: true),
-              IrcMemberSnapshot(nick: 'frek'),
-            ],
-            topic: 'Frek IRC — a client with an archive',
-            joined: true,
-          ),
-        ],
-        enabledCaps: const {'draft/reply', 'echo-message', 'server-time'},
-      ),
-    ],
-    selection: const Selection(networkId: _networkId, target: '#frek-irc'),
-    ready: true,
-    settings: const AppSettings(),
-    thread: thread,
-    replyDraft: replyDraft,
-    focusedMessageId: focusedMessageId,
-  );
-}
+import 'support/stub_controller.dart';
 
 Widget _app(AppSnapshot snapshot, {required Size size}) {
   return ProviderScope(
@@ -171,12 +32,14 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      await tester.pumpWidget(_app(_snapshot(), size: const Size(390, 844)));
+      await tester.pumpWidget(_app(fixtureSnapshot(), size: const Size(390, 844)));
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
       expect(find.text('frek-irc'), findsOneWidget);
-      expect(find.text('anyone using threads?'), findsOneWidget);
+      // The log line plus the quote above bob's reply.
+      expect(find.text('anyone using threads?'), findsNWidgets(2));
+      expect(find.textContaining('anyone using threads?'), findsWidgets);
       expect(find.text('Message #frek-irc'), findsOneWidget);
     });
 
@@ -187,7 +50,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            appControllerProvider.overrideWith(() => StubController(_snapshot())),
+            appControllerProvider.overrideWith(() => StubController(fixtureSnapshot())),
           ],
           child: MaterialApp(
             theme: buildFrekTheme(),
@@ -210,14 +73,14 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       final thread = ThreadView(
-        networkId: _networkId,
+        networkId: kFixtureNetworkId,
         target: '#frek-irc',
-        root: _message(nick: 'ada', text: 'anyone using threads?', msgId: 'root-1'),
+        root: fixtureMessage(nick: 'ada', text: 'anyone using threads?', msgId: 'root-1'),
         replies: [
-          _message(nick: 'bob', text: 'yes, over draft/reply', minute: 1, msgId: 'reply-1', replyTo: 'root-1'),
+          fixtureMessage(nick: 'bob', text: 'yes, over draft/reply', minute: 1, msgId: 'reply-1', replyTo: 'root-1'),
         ],
       );
-      await tester.pumpWidget(_app(_snapshot(thread: thread), size: const Size(390, 844)));
+      await tester.pumpWidget(_app(fixtureSnapshot(thread: thread), size: const Size(390, 844)));
       await tester.pumpAndSettle();
 
       expect(find.text('Thread'), findsNothing);
@@ -230,7 +93,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(768, 1024));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      await tester.pumpWidget(_app(_snapshot(), size: const Size(768, 1024)));
+      await tester.pumpWidget(_app(fixtureSnapshot(), size: const Size(768, 1024)));
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
@@ -243,14 +106,14 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       final thread = ThreadView(
-        networkId: _networkId,
+        networkId: kFixtureNetworkId,
         target: '#frek-irc',
-        root: _message(nick: 'ada', text: 'anyone using threads?', msgId: 'root-1'),
+        root: fixtureMessage(nick: 'ada', text: 'anyone using threads?', msgId: 'root-1'),
         replies: [
-          _message(nick: 'bob', text: 'yes, over draft/reply', minute: 1, msgId: 'reply-1', replyTo: 'root-1'),
+          fixtureMessage(nick: 'bob', text: 'yes, over draft/reply', minute: 1, msgId: 'reply-1', replyTo: 'root-1'),
         ],
       );
-      await tester.pumpWidget(_app(_snapshot(thread: thread), size: const Size(1400, 900)));
+      await tester.pumpWidget(_app(fixtureSnapshot(thread: thread), size: const Size(1400, 900)));
       await tester.pumpAndSettle();
 
       expect(find.byType(ThreadPane), findsOneWidget);
@@ -266,9 +129,9 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       final stub = StubController(
-        _snapshot(
+        fixtureSnapshot(
           replyDraft: const ReplyDraft(
-            networkId: _networkId,
+            networkId: kFixtureNetworkId,
             target: '#frek-irc',
             msgId: 'root-1',
             nick: 'ada',
@@ -301,13 +164,13 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1200, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      final stub = StubController(_snapshot());
+      final stub = StubController(fixtureSnapshot());
       final thread = ThreadView(
-        networkId: _networkId,
+        networkId: kFixtureNetworkId,
         target: '#frek-irc',
-        root: _message(nick: 'ada', text: 'anyone using threads?', msgId: 'root-1'),
+        root: fixtureMessage(nick: 'ada', text: 'anyone using threads?', msgId: 'root-1'),
         replies: [
-          _message(nick: 'bob', text: 'yes, over draft/reply', minute: 1, msgId: 'reply-1', replyTo: 'root-1'),
+          fixtureMessage(nick: 'bob', text: 'yes, over draft/reply', minute: 1, msgId: 'reply-1', replyTo: 'root-1'),
         ],
       );
       await tester.pumpWidget(
@@ -329,11 +192,11 @@ void main() {
     });
 
     testWidgets('closing the pane returns to the channel', (tester) async {
-      final stub = StubController(_snapshot());
+      final stub = StubController(fixtureSnapshot());
       final thread = ThreadView(
-        networkId: _networkId,
+        networkId: kFixtureNetworkId,
         target: '#frek-irc',
-        root: _message(nick: 'ada', text: 'root', msgId: 'root-1'),
+        root: fixtureMessage(nick: 'ada', text: 'root', msgId: 'root-1'),
         replies: const [],
       );
       await tester.pumpWidget(

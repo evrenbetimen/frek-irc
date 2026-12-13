@@ -25,7 +25,7 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
+    return Material(
       color: FrekColors.background,
       child: Center(
         child: SingleChildScrollView(

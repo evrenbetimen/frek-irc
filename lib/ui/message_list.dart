@@ -188,14 +188,24 @@ class _MessageRowWidget extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final message = row.message;
-    final replyTo = message.replyTo;
-    final quoted = replyTo == null
-        ? null
-        : ref.read(appControllerProvider.notifier).messageByMsgId(
-              message.networkId,
-              message.target,
-              replyTo,
-            );
+    final replyTo = (message.replyTo ?? '').trim();
+    ChatMessage? quoted;
+    if (replyTo.isNotEmpty) {
+      quoted = ref.read(appControllerProvider.notifier).messageByMsgId(
+            message.networkId,
+            message.target,
+            replyTo,
+          );
+      // The open log often holds the original even when it is not yet archived.
+      if (quoted == null) {
+        for (final other in target.messages) {
+          if (other.msgId == replyTo) {
+            quoted = other;
+            break;
+          }
+        }
+      }
+    }
     final children = <Widget>[
       if (row.showDay) _DayDivider(time: message.time),
       switch (message.kind) {
@@ -246,12 +256,12 @@ class _MessageRowWidget extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (quoted != null || replyTo != null)
+              if (replyTo.isNotEmpty)
                 Padding(
                   padding: EdgeInsets.only(left: compact ? 6 : 8, top: 3, bottom: 1),
                   child: _QuotedReply(
                     original: quoted,
-                    missingId: replyTo!,
+                    missingId: replyTo,
                     onJump: onJump,
                   ),
                 ),

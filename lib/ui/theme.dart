@@ -172,12 +172,17 @@ ThemeData buildFrekTheme() {
 class FrekText {
   const FrekText._();
 
+  /// Every Frek style states its own decoration, so text rendered outside a
+  /// Material never inherits Flutter's diagnostic yellow underline.
+  static const TextDecoration _none = TextDecoration.none;
+
   static const TextStyle base = TextStyle(
     fontFamily: kUiFont,
     fontFamilyFallback: kUiFontFallback,
     fontSize: 13,
     height: 1.4,
     color: FrekColors.text,
+    decoration: _none,
   );
 
   static const TextStyle dim = TextStyle(
@@ -185,6 +190,7 @@ class FrekText {
     fontFamilyFallback: kUiFontFallback,
     fontSize: 12,
     color: FrekColors.textSecondary,
+    decoration: _none,
   );
 
   static const TextStyle faint = TextStyle(
@@ -192,6 +198,7 @@ class FrekText {
     fontFamilyFallback: kUiFontFallback,
     fontSize: 11,
     color: FrekColors.textTertiary,
+    decoration: _none,
   );
 
   static const TextStyle mono = TextStyle(
@@ -200,6 +207,7 @@ class FrekText {
     fontSize: 12,
     height: 1.45,
     color: FrekColors.text,
+    decoration: _none,
   );
 
   static const TextStyle sectionLabel = TextStyle(
@@ -208,5 +216,6 @@ class FrekText {
     fontWeight: FontWeight.w600,
     letterSpacing: 0.9,
     color: FrekColors.textTertiary,
+    decoration: _none,
   );
 }

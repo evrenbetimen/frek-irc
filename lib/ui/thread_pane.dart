@@ -42,7 +42,7 @@ class _ThreadPaneState extends ConsumerState<ThreadPane> {
       await Future<void>.delayed(const Duration(milliseconds: 60));
       if (_scroll.hasClients) {
         _scroll.animateTo(
-          0,
+          _scroll.position.maxScrollExtent,
           duration: const Duration(milliseconds: 160),
           curve: Curves.easeOut,
         );
@@ -148,13 +148,9 @@ class _ThreadPaneState extends ConsumerState<ThreadPane> {
                       )
                     : ListView.builder(
                         controller: _scroll,
-                        reverse: true,
                         padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
                         itemCount: thread.replies.length,
-                        itemBuilder: (context, index) {
-                          final reply = thread.replies[thread.replies.length - 1 - index];
-                          return _ThreadReply(reply: reply);
-                        },
+                        itemBuilder: (context, index) => _ThreadReply(reply: thread.replies[index]),
                       ),
           ),
           const Divider(height: 1),

@@ -121,6 +121,32 @@ messages so a runaway script cannot hang the client or flood a channel.
 See [docs/dcc-media-notifications.md](docs/dcc-media-notifications.md) for the
 handshake details and what could only be verified by hand.
 
+## Phase 4 — threads, compact layout, packaging
+
+- **Threads**: a reply is a message with `reply_to` set, so thread structure
+  lives in the archive itself — no second table, and `draft/reply` msgids are
+  indexed (`messages_reply`) so a thread is a breadth-first walk over replies.
+  Right-click a line for *Reply* / *Open thread* / *Copy text*; the composer
+  shows a reply strip, the reply carries a quoted block that jumps to the
+  original (and says "original unavailable" when the root is not archived), and
+  the thread pane keeps the root plus every reply beside its own composer.
+  Without `draft/reply` on the server the reply degrades to an inline quote.
+  Esc cancels a draft, closes a thread, then the palette.
+- **Compact layout** at ≤760 dp: the sidebar becomes a drawer behind the header
+  hamburger, members move into a bottom sheet, timestamps shorten and the nick
+  gutter drops, the composer pins itself to the safe area, and the palette goes
+  full screen. Everything above 760 dp keeps the three-pane desktop layout.
+- **Packaging** (`lib/app_info.dart`, `lib/update/update_service.dart`,
+  `tool/generate_icon.swift`): the version, build number and git sha come in as
+  `--dart-define`s and show in the About panel — the ⓘ button in the sidebar
+  footer — alongside the unsigned-build note. The panel checks
+  GitHub Releases, downloads the DMG, verifies its sha256 and only then offers
+  to open it. A first run shows a welcome screen whose primary action joins
+  Libera.Chat `#frek-irc` in one click.
+- **Releases** (`.github/workflows/release.yml`): tag `v<version>` to build,
+  test, package an unsigned DMG, write `update.json` and publish both to the
+  GitHub Release. See [docs/releasing.md](docs/releasing.md).
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on `main`:
@@ -130,5 +156,5 @@ artifact on `main`.
 
 ## Out of scope
 
-Message threads, DCC CHAT, scripted dialogs, mobile polish, app-store packaging
-and auto-update.
+DCC CHAT, scripted dialogs, ONTAB and socket scripting, bouncer work, app-store
+distribution, and Windows/Linux release packaging (both still compile).
