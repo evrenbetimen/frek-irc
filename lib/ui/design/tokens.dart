@@ -102,7 +102,7 @@ class FrekTokens {
 
   // ------------------------------------------------------------------ layout
   static const double railWidth = 64;
-  static const double channelColumnWidth = 232;
+  static const double channelColumnWidth = 244;
   static const double memberListWidth = 224;
   static const double threadPaneWidth = 340;
   static const double headerHeight = 48;
