@@ -39,8 +39,17 @@ class FakeChannel implements DccChannel {
 
   @override
   Future<void> close() async {
+    if (closed) return;
     closed = true;
     if (!_incoming.isClosed) await _incoming.close();
+    // Closing one end of a socket also ends the far end's read stream, which is
+    // how a receiver learns the transfer is over instead of waiting for bytes
+    // that will never come.
+    final other = peer;
+    if (other != null && !other.closed) {
+      other.closed = true;
+      if (!other._incoming.isClosed) await other._incoming.close();
+    }
   }
 }
 
