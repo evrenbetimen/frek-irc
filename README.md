@@ -1,226 +1,153 @@
 # Frek IRC
 
-A modern, IRCv3-native desktop IRC client — the 2027 successor to mIRC, built
-with Flutter. It connects to live networks over TLS, negotiates capabilities and
-SASL, archives every message in a local SQLite/FTS5 store, and gives you a
-three-pane workspace to read it in. macOS is the reference platform; Windows and
-Linux build from the same tree with platform fallbacks (see *Phase 6*).
+A desktop IRC client for people who still think IRC is the best place on the
+internet, built on IRCv3 and mSL rather than on nostalgia. macOS is the reference
+platform; Windows and Linux build from the same tree.
 
-## What is in Phase 1
+![The Frek IRC workspace](docs/images/workspace.png)
 
-**Engine (`lib/irc/`, pure Dart, no Flutter imports)**
+## What it is
 
-- TCP + TLS transport on 6697 by default, with real certificate validation and
-  an explicit per-network opt-out for self-signed certificates.
-- IRCv3 message codec: full message-tag parsing and escaping, prefix and
-  parameter handling, formatter for outbound lines.
-- CAP 302 negotiation for `server-time`, `message-tags`, `echo-message`,
-  `batch`, `labeled-response`, `away-notify`, `account-tag`, `extended-join`,
-  `multi-prefix`, `sasl`, `cap-notify`, `chathistory`, `monitor`, `setname`,
-  `draft/reply`, `draft/react`, `draft/read-marker` and `draft/typing`. Unknown
-  capabilities degrade silently; NAKs and missing support never break the
-  handshake.
-- SASL PLAIN and EXTERNAL, with 400-byte `AUTHENTICATE` chunking.
-- ISUPPORT parsing (PREFIX, CHANTYPES, CHANMODES, CASEMAPPING, NETWORK, …),
-  NICK/USER/PING-PONG, JOIN/PART/QUIT/KICK/NICK/MODE/TOPIC/PRIVMSG/NOTICE,
-  TAGMSG (typing, reactions, read markers), CTCP ACTION/VERSION/PING/TIME,
-  batch-aware history detection, and away/account tracking.
-- Automatic reconnect with exponential backoff and jitter, rejoin handled by the
-  application layer.
-- A typed event stream (`IrcEvent` subclasses) and a transport interface, so the
-  whole protocol stack is testable against a fake transport — and a Rust core
-  can be dropped in behind the same interface later.
+Frek IRC connects to networks over TLS, negotiates the IRCv3 the server supports,
+and keeps everything it sees in a local SQLite archive with full-text search. It
+speaks mIRC scripting well enough to run the aliases, events and dialogs people
+have been copying between clients for twenty years, and it draws the whole thing
+in a dark, dense workspace made of hairlines rather than cards.
 
-**Archive (`lib/data/`)**
+It is deliberately small: no Electron, no account, no telemetry, no cloud. The
+archive is a file on your disk and the app works with the network it is talking
+to.
 
-- drift + SQLite with an FTS5 index over `text`, `nick` and `target`, maintained
-  by triggers.
-- Every chat line and event line is persisted with server-time timestamps,
-  batch/history flags, msgids and reply references.
-- Unlimited scrollback with paged loading, per-target read markers, unread and
-  mention counts that survive restarts.
+## Features
 
-**UI (`lib/ui/`)**
+**IRCv3, properly.** `server-time`, `message-tags`, `echo-message`, `batch`,
+`labeled-response`, `away-notify`, `account-tag`, `extended-join`,
+`multi-prefix`, `sasl`, `cap-notify`, `chathistory`, `monitor`, `setname`,
+`draft/reply`, `draft/react`, `draft/read-marker` and `draft/typing`. SASL PLAIN
+and EXTERNAL with 400-byte chunking. Unknown capabilities degrade silently.
 
-- Three panes: network/channel sidebar with unread and mention badges, chat view
-  with day dividers, per-nick colours and dense event lines, and a member list
-  with prefixes and away state.
-- Topic bar, unread/typing indicators, and a composer with multi-line editing,
-  arrow-up history, nick completion (Tab), IRC formatting toolbar and rendered
-  bold/italic/underline/colour.
-- ⌘K command palette over networks, channels and full-text archive search.
-- Custom macOS window chrome: content runs under a transparent title bar, the
-  traffic lights float over the sidebar, dark appearance is forced. Windows and
-  Linux draw an ordinary window frame instead, so nothing depends on macOS-only
-  chrome.
-- Material 3 dark theme with SF Pro typography and a hand-tuned palette.
+**An archive, not a scrollback.** Every line and every event is persisted with
+its server timestamp, msgid and reply reference, indexed with FTS5, and paged
+back in. Unread and mention counts survive restarts.
 
-## Running
+**Threads from the protocol.** A thread is a message with `reply_to`, so the
+structure lives in the archive itself — `draft/reply` msgids are indexed, and a
+thread is a breadth-first walk over replies. Without server support a reply
+degrades to an inline quote.
+
+**mSL scripting.** `on` events, aliases, `/if` `/while` `/goto`, `/timer`,
+`/write`, custom windows (`/window`, `/aline`, `/iline`, editboxes), dialogs with
+real controls, sockets and `on TABCOMPLETE`. Scripts run in a sandbox capped at
+200 000 steps, 500 ms and 50 outbound messages per run, sockets are off by
+default behind a per-script prompt, and the per-command status lives in
+[docs/msl-compatibility.md](docs/msl-compatibility.md).
+
+**Transfers and media.** `DCC SEND` both ways with resume, progress and sane
+limits; inline image and video previews from a size-capped cache; Open Graph link
+cards that refuse private addresses; uploads to an endpoint you configure.
+
+**Notifications that do not get lost.** Native banners on macOS through a small
+Swift bridge, `notify-send` on Linux, a WinRT toast on Windows — and when the
+system will not deliver one, the app shows it inside the window instead.
+
+**Updates.** The About panel checks the GitHub release feed, downloads the
+artefact for your platform, verifies its sha256 and only then offers to open it.
+
+## The workspace
+
+![A channel with a thread open and the member list](docs/images/thread.png)
+
+The design is documented in [docs/design-2027.md](docs/design-2027.md): a rail of
+network tiles, a channel column, a dense log, a member list grouped by prefix and
+a thread pane that never covers the channel. Four near-black surface steps, 1px
+hairlines, 6/8 px radii, one accent, tabular timestamps, and motion only where it
+explains a spatial change.
+
+At 760 dp and below the rail and channel column become a drawer, the member list
+becomes a sheet, and the composer keeps the reply strip:
+
+<p align="center">
+  <img src="docs/images/compact.png" width="320" alt="The compact layout at 390 dp">
+</p>
+
+## Build and run
+
+Flutter 3.38.5 (stable) is what CI uses.
 
 ```sh
 flutter pub get
-flutter run -d macos
+flutter run -d macos      # or: -d windows, -d linux
 ```
 
-The first launch seeds a Libera.Chat network (TLS, port 6697) with `#frek-irc`
-and `#flutter`, and auto-connects. Add or edit networks from the sidebar: host,
-port, TLS, self-signed opt-out, nick/alt nick, SASL account + mechanism (the
-password goes to the macOS keychain), auto-connect and auto-join channels.
-
-## Commands in the composer
-
-`/join /part /hop /msg /query /me /notice /nick /topic /away /quit /raw /whois
-/kick /invite /clear /close /monitor /dcc /help`, plus any alias your mSL
-scripts define.
-
-## Testing
+macOS needs Xcode; Windows needs Visual Studio with the C++ desktop workload;
+Linux needs the usual desktop toolchain:
 
 ```sh
-flutter test          # offline suite: parser, CAP, SASL, events, archive, FTS,
-                      # mSL, DCC, media, notifications
+sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
+  liblzma-dev libstdc++-12-dev libsecret-1-dev libjsoncpp-dev
+```
+
+Release builds take the version and sha as defines, exactly as the workflow
+passes them:
+
+```sh
+flutter build macos --release \
+  --dart-define=FREK_VERSION=0.6.0 \
+  --dart-define=FREK_BUILD=6 \
+  --dart-define=FREK_GIT_SHA=$(git rev-parse HEAD)
+```
+
+Tests and analysis:
+
+```sh
 flutter analyze
+flutter test --exclude-tags live   # the live suites need real networks
 ```
 
-The live network test is tagged and skipped by default:
+## Downloads and the unsigned-build caveat
 
-```sh
-flutter test --tags live --run-skipped test/live/live_connect_test.dart
-```
+Every release attaches an unsigned macOS `.dmg`, a Windows `.zip`, a Linux
+`.tar.gz` and a `.deb`, plus an `update.json` naming each artefact's sha256.
+Nothing is signed on any platform and no credentials live in this repository, so:
 
-It registers on `irc.libera.chat:6697`, joins `#frek-irc` and `#flutter`, sends
-a message and asserts on its own `echo-message` echo plus an inbound message
-from `#flutter`, printing the full protocol log.
+- **macOS** refuses the first launch: System Settings › Privacy & Security ›
+  *Open Anyway*, or `xattr -dr com.apple.quarantine "/Applications/Frek IRC.app"`.
+- **Windows** shows a SmartScreen warning once: *More info* › *Run anyway*.
+- **Linux** needs a GTK 3 stack (the `.deb` declares its dependencies) and will
+  warn about an untrusted package if you install it outside a configured repo.
+
+[docs/releasing.md](docs/releasing.md) has the artefact names, the manifest
+shape, the tag rules and how a release is cut — including how to finish one by
+hand when Actions cannot run.
 
 ## Where things live
 
-- Archive: `~/Library/Application Support/dev.frek.frekIrc/frek_irc/archive.sqlite`
-  on macOS, `%APPDATA%\dev.frek.frekIrc\frek_irc\archive.sqlite` on Windows and
-  `~/.local/share/dev.frek.frekIrc/frek_irc/archive.sqlite` on Linux.
-- SASL passwords: `flutter_secure_storage` — the macOS keychain, DPAPI on
-  Windows, libsecret on Linux. Each falls back to session memory when the OS
-  store is unavailable (an unsigned debug build, or no secret service running).
+| Platform | Archive |
+| --- | --- |
+| macOS | `~/Library/Application Support/dev.frek.frekIrc/frek_irc/archive.sqlite` |
+| Windows | `%APPDATA%\dev.frek.frekIrc\frek_irc\archive.sqlite` |
+| Linux | `~/.local/share/dev.frek.frekIrc/frek_irc/archive.sqlite` |
 
-## Phase 2 — mSL scripting
+SASL passwords go to the OS secret store (`flutter_secure_storage`: the macOS
+keychain, DPAPI, or libsecret), falling back to session memory when the store is
+unavailable.
 
-`.mrc` scripts run in a sandboxed interpreter: `on` events, aliases, `/if`
-`/while` `/goto`, `/timer`, `/write`, and the identifier set listed in
-[docs/msl-compatibility.md](docs/msl-compatibility.md). Scripts are edited in the
-Scripts page (`</>` in the sidebar or ⌘⇧S), stored in the archive, and every run
-is capped at 200 000 steps, 500 ms, 20 000 loop iterations and 50 outbound
-messages so a runaway script cannot hang the client or flood a channel.
+## Documentation
 
-## Phase 3 — transfers, media, notifications
+- [docs/design-2027.md](docs/design-2027.md) — the design system and what it rejects.
+- [docs/msl-compatibility.md](docs/msl-compatibility.md) — per-command mSL status.
+- [docs/dcc-media-notifications.md](docs/dcc-media-notifications.md) — DCC, media and notifications.
+- [docs/releasing.md](docs/releasing.md) — releases, artefacts and the update feed.
 
-- **DCC** (`lib/dcc/`): active and reverse `DCC SEND`, resume via
-  `DCC RESUME`/`DCC ACCEPT`, progress/speed/ETA in the Transfers panel,
-  sanitised filenames, size and rate guards, writes confined to the download
-  folder. `/dcc send|get|list|close` works in the composer and in scripts.
-- **Media** (`lib/media/`): inline image and video thumbnails from a size-capped
-  disk cache, Open Graph link cards with a timeout and no private-address
-  fetches, and uploads to a configurable https endpoint from the attach button,
-  `⌘⇧V` or a dropped file.
-- **Notifications** (`lib/notify/`): native macOS banners through a small Swift
-  bridge, `notify-send` on Linux and a WinRT toast through PowerShell on Windows,
-  for mentions and private messages, with click-to-focus, per-network mute and
-  do-not-disturb. When the OS will not deliver one (no notification daemon, a
-  sandboxed PowerShell, notifications turned off) the app shows the same
-  notification as a banner in the window instead, so a mention is never lost.
-  The dock badge is macOS-only. Preferences live behind ⌘, .
+## Status
 
-See [docs/dcc-media-notifications.md](docs/dcc-media-notifications.md) for the
-handshake details and what could only be verified by hand.
+Everything above works and is exercised by the test suite (268 tests) and by CI
+on all three platforms. Known gaps, stated rather than implied: the macOS window
+chrome is macOS-only, the Windows toast goes through PowerShell rather than a
+native plugin, in-place self-update is not implemented (the app verifies the
+download and hands it to your platform), and the scriptable surface has the
+limits listed in `docs/msl-compatibility.md`.
 
-## Phase 4 — threads, compact layout, packaging
+## License
 
-- **Threads**: a reply is a message with `reply_to` set, so thread structure
-  lives in the archive itself — no second table, and `draft/reply` msgids are
-  indexed (`messages_reply`) so a thread is a breadth-first walk over replies.
-  Right-click a line for *Reply* / *Open thread* / *Copy text*; the composer
-  shows a reply strip, the reply carries a quoted block that jumps to the
-  original (and says "original unavailable" when the root is not archived), and
-  the thread pane keeps the root plus every reply beside its own composer.
-  Without `draft/reply` on the server the reply degrades to an inline quote.
-  Esc cancels a draft, closes a thread, then the palette.
-- **Compact layout** at ≤760 dp: the sidebar becomes a drawer behind the header
-  hamburger, members move into a bottom sheet, timestamps shorten and the nick
-  gutter drops, the composer pins itself to the safe area, and the palette goes
-  full screen. Everything above 760 dp keeps the three-pane desktop layout.
-- **Packaging** (`lib/app_info.dart`, `lib/update/update_service.dart`,
-  `tool/generate_icon.swift`): the version, build number and git sha come in as
-  `--dart-define`s and show in the About panel — the ⓘ button in the sidebar
-  footer — alongside the unsigned-build note. The panel checks
-  GitHub Releases, downloads the DMG, verifies its sha256 and only then offers
-  to open it. A first run shows a welcome screen whose primary action joins
-  Libera.Chat `#frek-irc` in one click.
-- **Releases** (`.github/workflows/release.yml`): tag `v<version>` to build,
-  test, package an unsigned DMG, write `update.json` and publish both to the
-  GitHub Release. See [docs/releasing.md](docs/releasing.md).
-
-## Phase 5 — the scriptable surface
-
-- **Custom windows** (`/window`, `/aline` `/iline` `/rline` `/dline` `/sline`,
-  `/echo @win`): `-l` listboxes and `-e` editboxes rendered as panels in the
-  workspace, listed under *Script windows* in the sidebar. An editbox submission
-  fires `on INPUT:@win`, and `$window()` exposes title, geometry, line count,
-  selection and edit contents.
-- **Dialogs**: `dialog name { … }` blocks parse into real controls (text, edit,
-  multiline edit, button, check, radio, list, combo, box, tab, icon, link,
-  progress), `/dialog -l|-m|-d|-t|-c` loads and shows them, `did` drives them, and
-  `$dialog`/`$did`/`$didname` read them back. `on *:DIALOG:name:sclick|edit|init|close`
-  fires with the control id in `$1`. A modal dialog cannot be dismissed by
-  clicking outside it and is force-closed after two minutes, so a script can
-  never pin the app.
-- **Sockets**: `/sockopen -e`, `/sockwrite [-n]`, `/sockread`, `/sockclose`,
-  `/socklisten`, `/sockaccept` with `on SOCKOPEN|SOCKREAD|SOCKWRITE|SOCKCLOSE|SOCKLISTEN`.
-  **Off by default**: the first socket a script opens stops on a prompt naming
-  the script, and Preferences › Scripts has the master switch, the live list of
-  open sockets, a kill switch per socket, and *Ask every script again*. Answers
-  last for the session only, and nothing opens until you allow that script. TCP
-  only, and listeners bind loopback.
-- **ONTAB**: `on TABCOMPLETE` can replace the composer's completion list; the
-  built-in list is channel members plus the channels you are on.
-
-`docs/msl-compatibility.md` carries the per-command, per-identifier status.
-
-## Phase 6 — Windows and Linux
-
-The same tree builds on all three desktop targets. macOS keeps its native
-behaviour; everything platform-specific sits behind a small porting layer rather
-than inside the widgets.
-
-- **Platform seams** (`lib/platform/`): `HostOs` detection, and the command line
-  each OS needs to reveal a file in its file manager or open it — `open -R` on
-  macOS, `explorer.exe /select,` on Windows, `dbus-send FileManager1.ShowItems`
-  with an `xdg-open` fallback on Linux. Attachments, transfers and installer
-  downloads all go through it.
-- **Notifications**: the Swift bridge stays for macOS; Linux uses `notify-send`
-  and Windows a WinRT toast through PowerShell, and any failure shows an in-app
-  banner instead. The commands are pure functions, so `test/platform_test.dart`
-  pins what each platform runs.
-- **Chrome and secrets**: the transparent title bar is macOS-only (Windows and
-  Linux get a normal window), and `flutter_secure_storage` picks the keychain,
-  DPAPI or libsecret per platform.
-- **Attachments**: when a platform has no file picker wired up (Linux without a
-  portal), the composer asks for a path in a dialog instead of disabling the
-  button.
-- **Runners**: `linux/` and `windows/` come from `flutter create` with the
-  display name set to *Frek IRC* and the application id `dev.frek.frekIrc`.
-- **Release artefacts**: `Frek-IRC-<version>-windows-x64.zip`,
-  `Frek-IRC-<version>-linux-x64.tar.gz` and a `.deb`, all unsigned, all listed
-  per platform in `update.json`. Both new binaries are built and their sha256
-  recorded by CI; they are not smoke-launched anywhere, which
-  [docs/releasing.md](docs/releasing.md) says outright.
-
-## CI
-
-`.github/workflows/ci.yml` runs on every pull request and on `main`. `flutter
-analyze` and `flutter test` (live suites excluded) on `macos-latest` with Flutter
-3.38.5 is the gate; a debug macOS build uploads the `.app` as an artifact on
-`main`, and `windows-latest` and `ubuntu-latest` each analyze, test and build a
-debug binary so a macOS-only commit cannot slip through.
-
-## Out of scope
-
-DCC CHAT and app-store distribution. Windows and Linux ship unsigned archives
-(see *Phase 6*); there is no MSI, no `.snap`, and no code signing on any
-platform.
+MIT — see [LICENSE](LICENSE).

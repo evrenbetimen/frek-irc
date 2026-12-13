@@ -8,6 +8,7 @@ import 'package:frek_irc/ui/thread_pane.dart';
 import 'package:frek_irc/ui/theme.dart';
 import 'package:frek_irc/ui/welcome_view.dart';
 
+import 'package:frek_irc/ui/network_rail.dart';
 import 'package:frek_irc/ui/shell.dart';
 
 import 'support/stub_controller.dart';
@@ -263,6 +264,53 @@ void main() {
       expect(find.text('Welcome to Frek IRC'), findsOneWidget);
       expect(find.text('Libera.Chat · #frek-irc'), findsOneWidget);
       expect(find.text('Add a network'), findsOneWidget);
+    });
+  });
+
+  group('phase 7 workspace', () {
+    Future<void> pumpShell(WidgetTester tester, Size size, AppSnapshot snapshot) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appControllerProvider.overrideWith(() => StubController(snapshot))],
+          child: MaterialApp(
+            theme: buildFrekTheme(),
+            home: const Scaffold(body: Shell()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the rail and the channel column frame the workspace', (tester) async {
+      await pumpShell(tester, const Size(1180, 760), fixtureSnapshot());
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(NetworkRail), findsOneWidget);
+      // The column is titled by the network, not by the app.
+      expect(find.text('Libera.Chat'), findsOneWidget);
+      expect(find.text('CHANNELS'), findsOneWidget);
+      expect(find.text('Search or jump to…'), findsOneWidget);
+      // One row per open target, and the channel name without its hash.
+      expect(find.text('frek-irc'), findsWidgets);
+    });
+
+    testWidgets('the member list groups by prefix', (tester) async {
+      await pumpShell(tester, const Size(1400, 860), fixtureSnapshot());
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('OPS — 1'), findsOneWidget);
+      expect(find.text('MEMBERS — 3'), findsOneWidget);
+    });
+
+    testWidgets('a narrow pane hides the topic and the member chip', (tester) async {
+      await pumpShell(tester, const Size(820, 700), fixtureSnapshot());
+
+      expect(tester.takeException(), isNull);
+      // 820 - rail - column leaves a pane too narrow for a topic line and a
+      // member chip; the log keeps the space instead.
+      expect(find.textContaining('Frek IRC — a client with an archive'), findsNothing);
     });
   });
 }
