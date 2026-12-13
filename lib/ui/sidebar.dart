@@ -9,90 +9,306 @@ import 'package:frek_irc/state/app_controller.dart';
 import 'package:frek_irc/ui/about_dialog.dart';
 import 'package:frek_irc/ui/network_editor.dart';
 import 'package:frek_irc/ui/preferences_page.dart';
-import 'package:frek_irc/ui/scripts_page.dart';
 import 'package:frek_irc/ui/transfers_page.dart';
 import 'package:frek_irc/ui/theme.dart';
 
-class Sidebar extends ConsumerWidget {
-  const Sidebar({super.key});
+class Sidebar extends ConsumerStatefulWidget {
+  const Sidebar({super.key, this.embedded = false});
+
+  /// In the compact drawer the rail is beside the column, so the column must
+  /// not draw its own width or its own left border.
+  final bool embedded;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<Sidebar> createState() => _SidebarState();
+}
+
+class _SidebarState extends ConsumerState<Sidebar> {
+  final TextEditingController _filter = TextEditingController();
+  bool _channelsOpen = true;
+  bool _scriptsOpen = true;
+
+  @override
+  void dispose() {
+    _filter.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
+    final network = state.selectedNetwork ??
+        (state.networks.isNotEmpty ? state.networks.first : null);
+    final query = _filter.text.trim().toLowerCase();
+    final targets = network == null
+        ? const <TargetView>[]
+        : network.targets
+            .where((target) => query.isEmpty || target.name.toLowerCase().contains(query))
+            .toList();
+    final scripts =
+        state.scriptWindows.where((window) => !window.hidden).toList(growable: false);
 
     return Container(
-      width: 250,
-      decoration: const BoxDecoration(
-        color: FrekColors.sidebar,
-        border: Border(right: BorderSide(color: FrekColors.border)),
+      width: widget.embedded ? null : FrekTokens.channelColumnWidth,
+      decoration: BoxDecoration(
+        color: FrekTokens.panel,
+        border: widget.embedded
+            ? null
+            : const Border(
+                right: BorderSide(color: FrekTokens.hairline, width: FrekTokens.hairlineWidth),
+              ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: 52,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 76, right: 8),
-              child: Row(
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: const BoxDecoration(
-                      color: FrekColors.accent,
-                      shape: BoxShape.circle,
-                    ),
+          _WorkspaceHeader(network: network),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              FrekTokens.space4,
+              0,
+              FrekTokens.space4,
+              FrekTokens.space3,
+            ),
+            child: _filterField(),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: FrekTokens.space6),
+              children: [
+                _sectionHeader(
+                  'CHANNELS',
+                  count: targets.length,
+                  open: _channelsOpen,
+                  onTap: () => setState(() => _channelsOpen = !_channelsOpen),
+                ),
+                if (_channelsOpen)
+                  if (targets.isEmpty)
+                    _emptyHint(query.isEmpty
+                        ? (network == null
+                            ? 'Add a network to begin'
+                            : 'Press ⌘K to join a channel')
+                        : 'No channel matches “${_filter.text.trim()}”')
+                  else
+                    for (final target in targets)
+                      _TargetRow(
+                        network: network!,
+                        target: target,
+                        selected: state.selection != null &&
+                            state.selection!.networkId == network.record.id &&
+                            state.selection!.target.toLowerCase() == target.key,
+                      ),
+                if (scripts.isNotEmpty) ...[
+                  const SizedBox(height: FrekTokens.space5),
+                  _sectionHeader(
+                    'SCRIPT WINDOWS',
+                    count: scripts.length,
+                    open: _scriptsOpen,
+                    onTap: () => setState(() => _scriptsOpen = !_scriptsOpen),
                   ),
-                  const SizedBox(width: 8),
-                  const Text(
-                    'frek',
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.3,
-                    ),
-                  ),
-                  const Spacer(),
-                  _HeaderAction(
-                    icon: Icons.add_rounded,
-                    tooltip: 'Add network',
-                    onTap: () => showNetworkEditor(context, ref),
-                  ),
-                  _HeaderAction(
-                    icon: Icons.code_rounded,
-                    tooltip: 'Scripts',
-                    onTap: () => showScriptsDialog(context, ref),
-                  ),
-                  _HeaderAction(
-                    icon: Icons.tune_rounded,
-                    tooltip: 'Connections',
-                    onTap: () => showSettingsDialog(context, ref),
-                  ),
+                  if (_scriptsOpen) _ScriptWindowSection(state: state),
                 ],
-              ),
+              ],
             ),
           ),
-          const Divider(),
-          Expanded(
-            child: state.networks.isEmpty
-                ? _EmptySidebar(onAdd: () => showNetworkEditor(context, ref))
-                : ListView(
-                    padding: const EdgeInsets.fromLTRB(8, 10, 8, 16),
-                    children: [
-                      for (final network in state.networks)
-                        _NetworkSection(
-                          network: network,
-                          selection: state.selection,
-                        ),
-                      if (state.scriptWindows.where((window) => !window.hidden).isNotEmpty)
-                        _ScriptWindowSection(state: state),
-                    ],
-                  ),
-          ),
+          Container(height: 1, color: FrekTokens.hairline),
           _SidebarFooter(state: state),
         ],
       ),
     );
+  }
+
+  Widget _filterField() {
+    return Container(
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: FrekTokens.space4),
+      decoration: BoxDecoration(
+        color: FrekTokens.raised,
+        borderRadius: BorderRadius.circular(FrekTokens.radiusControl),
+        border: Border.all(color: FrekTokens.hairline, width: FrekTokens.hairlineWidth),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.search_rounded, size: 15, color: FrekTokens.textTertiary),
+          const SizedBox(width: FrekTokens.space3),
+          Expanded(
+            child: TextField(
+              controller: _filter,
+              onChanged: (_) => setState(() {}),
+              cursorColor: FrekTokens.accent,
+              style: FrekType.meta.copyWith(fontSize: 12, color: FrekTokens.text),
+              decoration: InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: EdgeInsets.zero,
+                hintText: 'Search or jump to…',
+                hintStyle: FrekType.meta.copyWith(fontSize: 12, color: FrekTokens.textTertiary),
+              ),
+            ),
+          ),
+          if (_filter.text.isNotEmpty)
+            GestureDetector(
+              onTap: () => setState(_filter.clear),
+              child: const Icon(Icons.close_rounded, size: 13, color: FrekTokens.textTertiary),
+            )
+          else
+            _KeyChip('⌘K', onTap: () => ref.read(appControllerProvider.notifier).togglePalette()),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionHeader(
+    String title, {
+    required int count,
+    required bool open,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          FrekTokens.space4,
+          FrekTokens.space4,
+          FrekTokens.space4,
+          FrekTokens.space1,
+        ),
+        child: Row(
+          children: [
+            AnimatedRotation(
+              turns: open ? 0 : -0.25,
+              duration: FrekTokens.fast,
+              curve: FrekTokens.curve,
+              child: const Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 14,
+                color: FrekTokens.textTertiary,
+              ),
+            ),
+            const SizedBox(width: FrekTokens.space1),
+            Text(title, style: FrekType.caption),
+            const SizedBox(width: FrekTokens.space2),
+            Text(
+              '$count',
+              style: FrekType.meta.copyWith(fontSize: 10.5, color: FrekTokens.textTertiary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _emptyHint(String text) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        FrekTokens.space6 + FrekTokens.space2,
+        FrekTokens.space1,
+        FrekTokens.space4,
+        FrekTokens.space2,
+      ),
+      child: Text(
+        text,
+        style: FrekType.meta.copyWith(fontSize: 11, color: FrekTokens.textTertiary),
+      ),
+    );
+  }
+}
+
+/// The workspace header: which network this column belongs to, how it is doing,
+/// and the menu for the network itself.
+class _WorkspaceHeader extends ConsumerWidget {
+  const _WorkspaceHeader({required this.network});
+
+  final NetworkView? network;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colour = network == null ? FrekTokens.idle : _phaseColor(network!.phase);
+    final label = network == null
+        ? 'Frek IRC'
+        : (network!.networkName?.isNotEmpty == true
+            ? network!.networkName!
+            : network!.record.name);
+
+    return SizedBox(
+      height: FrekTokens.headerHeight,
+      child: Padding(
+        padding: const EdgeInsets.only(left: FrekTokens.space5, right: FrekTokens.space3),
+        child: Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: colour,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: FrekTokens.space4),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: FrekType.subtitle.copyWith(fontSize: 14.5),
+              ),
+            ),
+            if (network != null) _NetworkMenu(network: network!),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Color _phaseColor(ConnectionPhase phase) {
+  switch (phase) {
+    case ConnectionPhase.connected:
+      return FrekTokens.online;
+    case ConnectionPhase.connecting:
+    case ConnectionPhase.registering:
+    case ConnectionPhase.authenticating:
+    case ConnectionPhase.reconnecting:
+      return FrekTokens.mention;
+    case ConnectionPhase.failed:
+      return FrekTokens.danger;
+    case ConnectionPhase.idle:
+    case ConnectionPhase.disconnected:
+      return FrekTokens.idle;
+  }
+}
+
+class _KeyChip extends StatelessWidget {
+  const _KeyChip(this.label, {this.onTap});
+
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final chip = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(
+        color: FrekTokens.panel,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+          color: FrekTokens.hairlineStrong,
+          width: FrekTokens.hairlineWidth,
+        ),
+      ),
+      child: Text(
+        label,
+        style: FrekType.meta.copyWith(
+          fontSize: 10,
+          height: 1.2,
+          color: FrekTokens.textSecondary,
+        ),
+      ),
+    );
+    if (onTap == null) return chip;
+    return GestureDetector(onTap: onTap, child: chip);
   }
 }
 
@@ -468,65 +684,57 @@ class _TargetRow extends ConsumerWidget {
           behavior: HitTestBehavior.opaque,
           onTap: () => controller.select(network.record.id, target.name),
           onSecondaryTapDown: (details) => _showContextMenu(context, controller, details),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
-            padding: const EdgeInsets.fromLTRB(10, 5, 8, 5),
+          child: Container(
+            height: 30,
+            margin: const EdgeInsets.symmetric(horizontal: FrekTokens.space3),
+            padding: const EdgeInsets.symmetric(horizontal: FrekTokens.space3),
             decoration: BoxDecoration(
               color: selected
-                  ? FrekColors.accent.withValues(alpha: 0.09)
+                  ? FrekTokens.selected
                   : hovered
-                      ? FrekColors.surfaceHover
+                      ? FrekTokens.raised
                       : Colors.transparent,
-              borderRadius: BorderRadius.circular(7),
-              border: Border(
-                left: BorderSide(
-                  color: selected ? FrekColors.accent : Colors.transparent,
-                  width: 2,
-                ),
-              ),
+              borderRadius: BorderRadius.circular(FrekTokens.radiusControl),
             ),
             child: Row(
               children: [
-                Text(
-                  target.isChannel ? '#' : '·',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: target.isChannel
-                        ? (selected ? FrekColors.accent : FrekColors.textTertiary)
-                        : FrekColors.textTertiary,
-                    fontWeight: FontWeight.w500,
-                  ),
+                Icon(
+                  target.isChannel ? Icons.tag_rounded : Icons.chat_bubble_outline_rounded,
+                  size: 15,
+                  color: target.unread > 0 || selected
+                      ? FrekTokens.textSecondary
+                      : FrekTokens.textTertiary,
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: FrekTokens.space3),
                 Expanded(
                   child: Text(
                     target.isChannel ? target.name.replaceFirst('#', '') : target.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.2,
-                      color: selected
-                          ? FrekColors.text
-                          : dim
-                              ? (target.unread > 0 ? FrekColors.text : FrekColors.textSecondary)
-                              : FrekColors.textTertiary,
+                    style: FrekType.label.copyWith(
+                      fontSize: 13.5,
                       fontWeight: target.unread > 0 || target.mentions > 0
                           ? FontWeight.w600
                           : FontWeight.w400,
-                      letterSpacing: -0.1,
+                      color: selected || target.unread > 0
+                          ? FrekTokens.text
+                          : dim
+                              ? FrekTokens.textSecondary
+                              : FrekTokens.textTertiary,
                     ),
                   ),
                 ),
                 if (target.typing.isNotEmpty)
                   const Padding(
-                    padding: EdgeInsets.only(right: 4),
-                    child: Text('…', style: TextStyle(fontSize: 12, color: FrekColors.accent)),
+                    padding: EdgeInsets.only(right: FrekTokens.space2),
+                    child: Text('…', style: TextStyle(fontSize: 12, color: FrekTokens.accent)),
                   ),
                 if (target.mentions > 0)
                   _Badge(count: target.mentions, mention: true)
                 else if (target.unread > 0 && !selected)
-                  _Badge(count: target.unread, mention: false),
+                  _Badge(count: target.unread, mention: false)
+                else if (hovered && !selected)
+                  const Icon(Icons.more_horiz_rounded, size: 15, color: FrekTokens.textSecondary),
               ],
             ),
           ),
@@ -549,10 +757,10 @@ class _TargetRow extends ConsumerWidget {
         details.globalPosition.dx,
         details.globalPosition.dy,
       ),
-      color: FrekColors.surfaceHigh,
+      color: FrekTokens.overlay,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(9),
-        side: const BorderSide(color: FrekColors.borderStrong),
+        borderRadius: BorderRadius.circular(FrekTokens.radiusPanel),
+        side: const BorderSide(color: FrekTokens.hairlineStrong),
       ),
       items: [
         if (target.isChannel)
@@ -603,45 +811,6 @@ class _Badge extends StatelessWidget {
           height: 1.35,
           fontWeight: FontWeight.w700,
           color: mention ? const Color(0xFF231704) : FrekColors.textSecondary,
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptySidebar extends StatelessWidget {
-  const _EmptySidebar({required this.onAdd});
-
-  final VoidCallback onAdd;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.public_rounded, size: 26, color: FrekColors.textTertiary),
-            const SizedBox(height: 12),
-            const Text('No networks yet', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 4),
-            Text(
-              'Connect to Libera, OFTC or your own server.',
-              textAlign: TextAlign.center,
-              style: FrekText.faint,
-            ),
-            const SizedBox(height: 14),
-            FilledButton(
-              onPressed: onAdd,
-              style: FilledButton.styleFrom(
-                backgroundColor: FrekColors.accent,
-                foregroundColor: const Color(0xFF062824),
-                visualDensity: VisualDensity.compact,
-              ),
-              child: const Text('Add network'),
-            ),
-          ],
         ),
       ),
     );

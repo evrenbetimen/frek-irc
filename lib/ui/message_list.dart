@@ -88,6 +88,11 @@ class _MessageListState extends ConsumerState<MessageList> {
     final network = widget.network;
     final myNick = widget.myNick;
     final rows = _buildRows(target.messages);
+    // Where "new" starts: unread counts the tail of the log, so the boundary is
+    // the first unread message, and it is drawn once per view.
+    final boundary = target.unread > 0
+        ? (rows.length - target.unread).clamp(0, rows.length - 1)
+        : -1;
 
     if (rows.isEmpty) {
       return _EmptyConversation(network: network, target: target);
@@ -108,7 +113,8 @@ class _MessageListState extends ConsumerState<MessageList> {
         padding: EdgeInsets.fromLTRB(widget.compact ? 10 : 16, 14, widget.compact ? 10 : 16, 12),
         itemCount: rows.length,
         itemBuilder: (context, index) {
-          final row = rows[rows.length - 1 - index];
+          final position = rows.length - 1 - index;
+          final row = rows[position];
           final msgId = row.message.msgId;
           final key = msgId == null ? null : (_rowKeys[msgId] ??= GlobalKey());
           return _MessageRowWidget(
@@ -119,6 +125,7 @@ class _MessageListState extends ConsumerState<MessageList> {
             myNick: myNick,
             compact: widget.compact,
             focused: state.focusedMessageId != null && state.focusedMessageId == msgId,
+            showUnread: position == boundary,
             onNickTap: (nick) => controller.openDirectMessage(network.record.id, nick),
             onReply: () => controller.startReply(row.message),
             onOpenThread: () => controller.openThread(row.message),
@@ -172,6 +179,7 @@ class _MessageRowWidget extends ConsumerWidget {
     required this.onJump,
     this.compact = false,
     this.focused = false,
+    this.showUnread = false,
   });
 
   final _Row row;
@@ -184,6 +192,7 @@ class _MessageRowWidget extends ConsumerWidget {
   final ValueChanged<String> onJump;
   final bool compact;
   final bool focused;
+  final bool showUnread;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -207,6 +216,7 @@ class _MessageRowWidget extends ConsumerWidget {
       }
     }
     final children = <Widget>[
+      if (showUnread) const _UnreadDivider(),
       if (row.showDay) _DayDivider(time: message.time),
       switch (message.kind) {
         MessageKind.event => _EventLine(message: message),
@@ -235,13 +245,16 @@ class _MessageRowWidget extends ConsumerWidget {
           message.kind == MessageKind.notice ||
           message.kind == MessageKind.action)
         Padding(
-          padding: const EdgeInsets.only(left: 58),
+          padding: const EdgeInsets.only(left: 52),
           child: MessageAttachments(text: message.text),
         ),
     ];
     return Builder(builder: (context) {
       final body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
-      return GestureDetector(
+      return _RowHover(
+        builder: (hovered) => Stack(
+          children: [
+            GestureDetector(
         behavior: HitTestBehavior.translucent,
         onSecondaryTapDown: (details) => _showMenu(context, details.globalPosition),
         child: Container(
@@ -268,6 +281,21 @@ class _MessageRowWidget extends ConsumerWidget {
               body,
             ],
           ),
+        ),
+            ),
+            // Hover affordances live in the row they belong to, so the log is
+            // quiet until you point at something.
+            if (hovered)
+              Positioned(
+                top: 0,
+                right: FrekTokens.space4,
+                child: _HoverBar(
+                  onReply: onReply,
+                  onThread: onOpenThread,
+                  onCopy: () => Clipboard.setData(ClipboardData(text: message.text)),
+                ),
+              ),
+          ],
         ),
       );
     });
@@ -304,6 +332,110 @@ class _MessageRowWidget extends ConsumerWidget {
       case 'copy':
         Clipboard.setData(ClipboardData(text: row.message.text));
     }
+  }
+}
+
+/// The unread boundary: one hairline and one word, in the mention colour, so a
+/// channel that was busy while you were away says where "away" ended.
+class _UnreadDivider extends StatelessWidget {
+  const _UnreadDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: FrekTokens.space2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Container(height: 1, color: FrekTokens.mention.withValues(alpha: 0.45)),
+          ),
+          const SizedBox(width: FrekTokens.space3),
+          Text(
+            'NEW',
+            style: FrekType.caption.copyWith(fontSize: 10, color: FrekTokens.mention),
+          ),
+          const SizedBox(width: FrekTokens.space3),
+          Expanded(
+            child: Container(height: 1, color: FrekTokens.mention.withValues(alpha: 0.45)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RowHover extends StatefulWidget {
+  const _RowHover({required this.builder});
+
+  final Widget Function(bool hovered) builder;
+
+  @override
+  State<_RowHover> createState() => _RowHoverState();
+}
+
+class _RowHoverState extends State<_RowHover> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: widget.builder(_hovered),
+    );
+  }
+}
+
+class _HoverBar extends StatelessWidget {
+  const _HoverBar({
+    required this.onReply,
+    required this.onThread,
+    required this.onCopy,
+  });
+
+  final VoidCallback onReply;
+  final VoidCallback onThread;
+  final VoidCallback onCopy;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        height: 26,
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        decoration: BoxDecoration(
+          color: FrekTokens.overlay,
+          borderRadius: BorderRadius.circular(FrekTokens.radiusControl),
+          border: Border.all(
+            color: FrekTokens.hairlineStrong,
+            width: FrekTokens.hairlineWidth,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _action(Icons.reply_rounded, 'Reply', onReply),
+            _action(Icons.forum_outlined, 'Open thread', onThread),
+            _action(Icons.content_copy_rounded, 'Copy text', onCopy),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _action(IconData icon, String tooltip, VoidCallback onTap) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(FrekTokens.radiusBadge),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Icon(icon, size: 15, color: FrekTokens.textSecondary),
+        ),
+      ),
+    );
   }
 }
 
@@ -384,116 +516,122 @@ class _ChatLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mention = _mentions(message, myNick);
-    final color = nickColor(message.nick);
+    final colour = message.isSelf ? FrekTokens.accent : nickColor(message.nick);
+    final time = DateFormat('HH:mm').format(message.time.toLocal());
+    final gutter = compact ? 0.0 : 32.0;
+
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!grouped)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 1),
+            child: Row(
+              children: [
+                Flexible(
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: () => onNickTap(message.nick),
+                      child: Text(
+                        message.nick,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: FrekType.label.copyWith(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: mention ? FrekTokens.mention : colour,
+                          height: 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: FrekTokens.space4),
+                Text(
+                  time,
+                  style: FrekType.timestamp.copyWith(fontSize: 11, height: 1.85),
+                ),
+              ],
+            ),
+          ),
+        SelectionArea(
+          child: IrcText(
+            message.text,
+            baseStyle: FrekType.body.copyWith(
+              color: mention ? FrekTokens.text : const Color(0xFFE2E6EC),
+            ),
+          ),
+        ),
+      ],
+    );
+
     return Container(
       decoration: mention
           ? BoxDecoration(
-              color: FrekColors.mention.withValues(alpha: 0.055),
+              color: FrekTokens.mention.withValues(alpha: 0.05),
               border: const Border(
-                left: BorderSide(color: FrekColors.mention, width: 2),
+                left: BorderSide(color: FrekTokens.mention, width: 2),
               ),
             )
           : null,
-      padding: EdgeInsets.only(left: mention ? 8 : 0),
-      child: Padding(
-        padding: EdgeInsets.only(top: grouped ? 1 : 5, bottom: 1),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: compact ? 38 : 54,
-              child: grouped
-                  ? null
-                  : Text(
-                      compact
-                          ? DateFormat('HH:mm').format(message.time.toLocal())
-                          : _timeFormat.format(message.time.toLocal()),
-                      style: FrekText.faint.copyWith(
-                        fontSize: 10.5,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                        height: 1.45,
-                      ),
-                    ),
-            ),
-            if (compact)
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            message.nick,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 1.4,
-                              fontWeight: FontWeight.w600,
-                              color: mention ? FrekColors.mention : color,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    SelectionArea(
-                      child: IrcText(
-                        message.text,
-                        baseStyle: FrekText.base.copyWith(
-                          color: message.isSelf ? FrekColors.text : const Color(0xFFDDE2EA),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else ...[
-            SizedBox(
-              width: 118,
-              child: grouped
-                  ? null
-                  : MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        onTap: () => onNickTap(message.nick),
-                        child: Row(
-                          children: [
-                            if (message.isSelf)
-                              const Padding(
-                                padding: EdgeInsets.only(right: 4, top: 2),
-                                child: Icon(Icons.chevron_right_rounded, size: 11, color: FrekColors.textTertiary),
-                              ),
-                            Flexible(
-                              child: Text(
-                                message.nick,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  height: 1.45,
-                                  fontWeight: FontWeight.w600,
-                                  color: mention ? FrekColors.mention : color,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-            ),
-            Expanded(
-              child: SelectionArea(
-                child: IrcText(
-                  message.text,
-                  baseStyle: FrekText.base.copyWith(
-                    color: message.isSelf ? FrekColors.text : const Color(0xFFDDE2EA),
+      padding: EdgeInsets.fromLTRB(
+        FrekTokens.space5 + (mention ? 2 : 0),
+        grouped ? 1 : FrekTokens.space2,
+        FrekTokens.space5,
+        1,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: gutter,
+            child: grouped || compact
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: _Avatar(nick: message.nick, colour: colour, size: 28),
                   ),
-                ),
-              ),
-            ),
-            ],
-          ],
+          ),
+          if (gutter > 0) const SizedBox(width: FrekTokens.space4),
+          Expanded(child: body),
+        ],
+      ),
+    );
+  }
+}
+
+/// A 28px rounded-square avatar with the nick's initial, tinted by the same
+/// twelve hues the rail and the nicknames use.
+class _Avatar extends StatelessWidget {
+  const _Avatar({required this.nick, required this.colour, this.size = 28});
+
+  final String nick;
+  final Color colour;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final initial = nick.isEmpty ? '?' : nick.characters.first.toUpperCase();
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(colour.withValues(alpha: 0.18), FrekTokens.raised),
+        borderRadius: BorderRadius.circular(FrekTokens.radiusControl),
+        border: Border.all(
+          color: colour.withValues(alpha: 0.22),
+          width: FrekTokens.hairlineWidth,
+        ),
+      ),
+      child: Text(
+        initial,
+        style: FrekType.label.copyWith(
+          fontSize: size * 0.42,
+          height: 1,
+          fontWeight: FontWeight.w600,
+          color: colour,
         ),
       ),
     );
@@ -521,7 +659,7 @@ class _ActionLine extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SizedBox(width: 54),
+          const SizedBox(width: 44),
           const SizedBox(
             width: 118,
             child: Text(
@@ -584,7 +722,7 @@ class _NoticeLine extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 54,
+            width: 44,
             child: grouped
                 ? null
                 : Text(
@@ -639,7 +777,7 @@ class _EventLine extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SizedBox(width: 54),
+          const SizedBox(width: 44),
           SizedBox(
             width: 118,
             child: Align(
@@ -727,7 +865,7 @@ class _ServerLine extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SizedBox(width: 54),
+          const SizedBox(width: 44),
           const SizedBox(
             width: 118,
             child: Padding(

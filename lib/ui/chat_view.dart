@@ -81,7 +81,13 @@ class ChatView extends ConsumerWidget {
                     !compact) ...[
                   const VerticalDivider(width: 1),
                   ThreadPane(thread: thread),
-                ] else if (state.nickListVisible && target.isChannel && !compact) ...[
+                ] else if (state.nickListVisible &&
+                    target.isChannel &&
+                    !compact &&
+                    // A member list squeezed into a narrow pane is worse than no
+                    // member list: below this width the log gets the space, and
+                    // the header's member chip still opens it from the sheet.
+                    constraints.maxWidth > 780) ...[
                   const VerticalDivider(width: 1),
                   NickList(network: network, target: target, myNick: myNick),
                 ],
@@ -111,136 +117,155 @@ class _ChatHeader extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(appControllerProvider.notifier);
     final memberCount = target.members.length;
+    return LayoutBuilder(builder: (context, constraints) {
+      final tight = constraints.maxWidth < 560;
+      return _header(context, controller, memberCount, tight);
+    });
+  }
+
+  Widget _header(
+    BuildContext context,
+    AppController controller,
+    int memberCount,
+    bool tight,
+  ) {
     return Container(
-      padding: EdgeInsets.fromLTRB(compact ? 6 : 20, compact ? 10 : 14, 14, 12),
+      height: compact ? 52 : FrekTokens.headerHeight,
+      padding: EdgeInsets.fromLTRB(compact ? FrekTokens.space2 : FrekTokens.space5, 0, FrekTokens.space4, 0),
       decoration: const BoxDecoration(
-        color: FrekColors.surface,
-        border: Border(bottom: BorderSide(color: FrekColors.border)),
+        color: FrekTokens.raised,
+        border: Border(
+          bottom: BorderSide(color: FrekTokens.hairline, width: FrekTokens.hairlineWidth),
+        ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              if (compact)
-                IconButton(
-                  tooltip: 'Channels',
-                  onPressed: () => Scaffold.of(context).openDrawer(),
-                  icon: const Icon(Icons.menu_rounded, size: 18),
-                  color: FrekColors.textSecondary,
-                  visualDensity: VisualDensity.compact,
-                ),
-              if (target.isChannel)
-                Text(
-                  '#',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w400,
-                    color: FrekColors.textTertiary.withValues(alpha: target.joined ? 0.9 : 0.5),
+          if (compact)
+            IconButton(
+              tooltip: 'Channels',
+              onPressed: () => Scaffold.of(context).openDrawer(),
+              icon: const Icon(Icons.menu_rounded, size: 18),
+              color: FrekTokens.textSecondary,
+              visualDensity: VisualDensity.compact,
+            ),
+          if (target.isChannel)
+            Padding(
+              padding: const EdgeInsets.only(right: FrekTokens.space3),
+              child: Icon(
+                Icons.tag_rounded,
+                size: 17,
+                color: target.joined ? FrekTokens.textTertiary : FrekTokens.textTertiary,
+              ),
+            ),
+          Flexible(
+            child: Text(
+              target.isChannel ? target.name.replaceFirst('#', '') : target.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: FrekType.subtitle,
+            ),
+          ),
+          if (!target.isChannel)
+            Padding(
+              padding: const EdgeInsets.only(left: FrekTokens.space4),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(FrekTokens.radiusBadge),
+                  border: Border.all(
+                    color: FrekTokens.hairlineStrong,
+                    width: FrekTokens.hairlineWidth,
                   ),
                 ),
+                child: Text('direct', style: FrekType.meta.copyWith(fontSize: 10)),
+              ),
+            ),
+          if (target.isChannel && !target.joined)
+            Padding(
+              padding: const EdgeInsets.only(left: FrekTokens.space4),
+              child: Text(
+                'not joined',
+                style: FrekType.meta.copyWith(fontSize: 10.5, color: FrekTokens.mention),
+              ),
+            ),
+          // The topic sits inline behind a hairline, the way a channel's purpose
+          // should be readable at a glance rather than on a second row.
+          if (target.isChannel && !compact && !tight) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: FrekTokens.space5),
+              child: Container(width: 1, height: 16, color: FrekTokens.hairlineStrong),
+            ),
+            Flexible(
+              flex: 3,
+              child: Text(
+                target.topic.isEmpty
+                    ? (network.isConnected ? 'No topic set' : 'Waiting for connection…')
+                    : target.topic,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: FrekType.body.copyWith(
+                  fontSize: 12.5,
+                  color: target.topic.isEmpty
+                      ? FrekTokens.textTertiary
+                      : FrekTokens.textSecondary,
+                ),
+              ),
+            ),
+            if (target.topicSetBy != null && target.topic.isNotEmpty)
               Flexible(
-                child: Text(
-                  target.isChannel ? target.name.replaceFirst('#', '') : target.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.25,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: FrekTokens.space4),
+                  child: Text(
+                    'set by ${target.topicSetBy}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: FrekType.meta.copyWith(fontSize: 10),
                   ),
                 ),
               ),
-              if (!target.isChannel)
-                Padding(
-                  padding: const EdgeInsets.only(left: 10),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: FrekColors.surfaceHigh,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: FrekColors.borderStrong),
-                    ),
-                    child: Text('direct', style: FrekText.faint.copyWith(fontSize: 10)),
-                  ),
-                ),
-              if (target.isChannel && !target.joined)
-                Padding(
-                  padding: const EdgeInsets.only(left: 10),
-                  child: Text('not joined', style: FrekText.faint.copyWith(color: FrekColors.mention)),
-                ),
-              const Spacer(),
-              if (target.typing.isNotEmpty)
-                _TypingHint(nicks: target.typing),
-              if (target.isChannel && compact)
-                _HeaderAction(
-                  icon: Icons.people_alt_outlined,
-                  tooltip: 'Members',
-                  onTap: () => showModalBottomSheet<void>(
-                    context: context,
-                    backgroundColor: FrekColors.surface,
-                    isScrollControlled: true,
-                    builder: (context) => DraggableScrollableSheet(
-                      expand: false,
-                      initialChildSize: 0.6,
-                      builder: (context, scrollController) => SingleChildScrollView(
-                        controller: scrollController,
-                        child: SizedBox(
-                          height: MediaQuery.of(context).size.height * 0.55,
-                          child: NickList(network: network, target: target, myNick: network.currentNick.isEmpty ? network.record.nick : network.currentNick),
-                        ),
+          ],
+          const Spacer(),
+          if (target.typing.isNotEmpty) _TypingHint(nicks: target.typing),
+          if (target.isChannel && compact)
+            _HeaderAction(
+              icon: Icons.people_outline_rounded,
+              tooltip: 'Members',
+              onTap: () => showModalBottomSheet<void>(
+                context: context,
+                backgroundColor: FrekTokens.panel,
+                isScrollControlled: true,
+                builder: (context) => DraggableScrollableSheet(
+                  expand: false,
+                  initialChildSize: 0.6,
+                  builder: (context, scrollController) => SingleChildScrollView(
+                    controller: scrollController,
+                    child: SizedBox(
+                      height: MediaQuery.of(context).size.height * 0.55,
+                      child: NickList(
+                        network: network,
+                        target: target,
+                        myNick: network.currentNick.isEmpty
+                            ? network.record.nick
+                            : network.currentNick,
                       ),
                     ),
                   ),
-                )
-              else if (target.isChannel)
-                _HeaderChip(
-                  icon: Icons.people_alt_outlined,
-                  label: '$memberCount',
-                  tooltip: 'Members',
-                  onTap: controller.toggleNickList,
                 ),
-              _HeaderAction(
-                icon: Icons.search_rounded,
-                tooltip: 'Search archive (⌘K)',
-                onTap: controller.openPalette,
               ),
-              _TargetMenu(network: network, target: target),
-            ],
-          ),
-          if (target.isChannel) ...[
-            const SizedBox(height: 9),
-            Row(
-              children: [
-                const Padding(
-                  padding: EdgeInsets.only(right: 6, top: 1),
-                  child: Icon(Icons.push_pin_outlined, size: 11.5, color: FrekColors.textTertiary),
-                ),
-                Expanded(
-                  child: Text(
-                    target.topic.isEmpty
-                        ? (network.isConnected ? 'No topic set' : 'Waiting for connection…')
-                        : target.topic,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: target.topic.isEmpty ? FrekColors.textTertiary : FrekColors.textSecondary,
-                      height: 1.3,
-                    ),
-                  ),
-                ),
-                if (target.topicSetBy != null && target.topic.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 10),
-                    child: Text(
-                      'set by ${target.topicSetBy}',
-                      style: FrekText.faint.copyWith(fontSize: 10),
-                    ),
-                  ),
-              ],
+            )
+          else if (target.isChannel && !tight)
+            _HeaderChip(
+              icon: Icons.people_outline_rounded,
+              label: '$memberCount',
+              tooltip: 'Members',
+              onTap: controller.toggleNickList,
             ),
-          ],
+          _HeaderAction(
+            icon: Icons.search_rounded,
+            tooltip: 'Search archive (⌘K)',
+            onTap: controller.openPalette,
+          ),
+          _TargetMenu(network: network, target: target),
         ],
       ),
     );

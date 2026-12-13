@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -58,10 +56,10 @@ class _PaletteOverlayState extends ConsumerState<PaletteOverlay> {
         Positioned.fill(
           child: GestureDetector(
             onTap: controller.closePalette,
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 2.5, sigmaY: 2.5),
-              child: Container(color: Colors.black.withValues(alpha: 0.45)),
-            ),
+            // A scrim, not frosted glass: blurring the workspace behind the
+            // palette makes the text underneath legible enough to distract from
+            // the thing you are typing into.
+            child: Container(color: const Color(0xB306080A)),
           ),
         ),
         Positioned(
@@ -76,16 +74,14 @@ class _PaletteOverlayState extends ConsumerState<PaletteOverlay> {
                 width: widget.compact ? double.infinity : 620,
                 constraints: BoxConstraints(maxHeight: widget.compact ? double.infinity : 520),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF121620),
-                  borderRadius: BorderRadius.circular(widget.compact ? 0 : 14),
-                  border: Border.all(color: FrekColors.borderStrong),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x66000000),
-                      blurRadius: 40,
-                      offset: Offset(0, 18),
-                    ),
-                  ],
+                  color: FrekTokens.overlay,
+                  borderRadius: BorderRadius.circular(
+                    widget.compact ? 0 : FrekTokens.radiusPanel,
+                  ),
+                  border: Border.all(
+                    color: FrekTokens.hairlineStrong,
+                    width: FrekTokens.hairlineWidth,
+                  ),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,

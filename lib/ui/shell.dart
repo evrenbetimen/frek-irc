@@ -10,6 +10,7 @@ import 'package:frek_irc/ui/preferences_page.dart';
 import 'package:frek_irc/ui/scripts_page.dart';
 import 'package:frek_irc/ui/transfers_page.dart';
 import 'package:frek_irc/ui/script_dialog_host.dart';
+import 'package:frek_irc/ui/network_rail.dart';
 import 'package:frek_irc/ui/sidebar.dart';
 import 'package:frek_irc/ui/welcome_view.dart';
 import 'package:frek_irc/ui/theme.dart';
@@ -71,9 +72,17 @@ class Shell extends ConsumerWidget {
               backgroundColor: FrekColors.background,
               drawer: compact
                   ? const Drawer(
-                      width: 280,
-                      backgroundColor: FrekColors.background,
-                      child: SafeArea(child: Sidebar()),
+                      width: 316,
+                      backgroundColor: FrekTokens.panel,
+                      child: SafeArea(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            NetworkRail(),
+                            Expanded(child: Sidebar(embedded: true)),
+                          ],
+                        ),
+                      ),
                     )
                   : null,
               body: Stack(
@@ -84,6 +93,7 @@ class Shell extends ConsumerWidget {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (!compact) const NetworkRail(),
                         if (!compact) const Sidebar(),
                         Expanded(
                           child: state.ready
