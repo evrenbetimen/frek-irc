@@ -1137,7 +1137,10 @@ class IrcClient {
       case 'CLIENTINFO':
         notice(nick, '\x01CLIENTINFO ACTION VERSION PING TIME\x01');
       default:
-        _emit(ServerNoticeEvent('CTCP $verb from $nick${rest.isEmpty ? '' : ': $rest'}'));
+        _emit(CtcpEvent(nick: nick, target: target, verb: verb, argument: rest));
+        if (verb != 'DCC') {
+          _emit(ServerNoticeEvent('CTCP $verb from $nick${rest.isEmpty ? '' : ': $rest'}'));
+        }
     }
   }
 

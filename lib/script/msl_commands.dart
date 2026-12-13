@@ -131,6 +131,12 @@ class MslCommands {
         _timer(ctx, rest);
       case 'timers':
         ctx.runtime.listTimers();
+      case 'dcc':
+        final reply = host.dccCommand(
+          rest.trim().split(RegExp(r'\s+')).first.toLowerCase(),
+          rest.trim().split(RegExp(r'\s+')).skip(1).toList(),
+        );
+        if (reply.isNotEmpty) host.echo(reply);
       case 'write':
         _write(ctx, rest);
       case 'filter':

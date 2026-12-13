@@ -160,6 +160,9 @@ class ClientMslHost implements MslHost {
   List<String> listScriptFiles() => files.keys.toList();
 
   @override
+  String dccCommand(String action, List<String> arguments) => '';
+
+  @override
   void debug(String script, String message) {}
 }
 

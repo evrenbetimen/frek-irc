@@ -5,7 +5,9 @@ import 'package:frek_irc/data/models.dart';
 import 'package:frek_irc/irc/events.dart';
 import 'package:frek_irc/state/app_controller.dart';
 import 'package:frek_irc/ui/network_editor.dart';
+import 'package:frek_irc/ui/preferences_page.dart';
 import 'package:frek_irc/ui/scripts_page.dart';
+import 'package:frek_irc/ui/transfers_page.dart';
 import 'package:frek_irc/ui/theme.dart';
 
 class Sidebar extends ConsumerWidget {
@@ -90,11 +92,17 @@ class Sidebar extends ConsumerWidget {
 }
 
 class _HeaderAction extends StatelessWidget {
-  const _HeaderAction({required this.icon, required this.tooltip, required this.onTap});
+  const _HeaderAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.badge = 0,
+  });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback onTap;
+  final int badge;
 
   @override
   Widget build(BuildContext context) {
@@ -105,7 +113,37 @@ class _HeaderAction extends StatelessWidget {
         radius: 16,
         child: Padding(
           padding: const EdgeInsets.all(6),
-          child: Icon(icon, size: 16, color: FrekColors.textTertiary),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color: badge > 0 ? FrekColors.accent : FrekColors.textTertiary,
+              ),
+              if (badge > 0)
+                Positioned(
+                  right: -4,
+                  top: -4,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    decoration: BoxDecoration(
+                      color: FrekColors.accent,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '$badge',
+                      style: const TextStyle(
+                        fontSize: 8,
+                        height: 1.3,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF062824),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -558,9 +596,20 @@ class _SidebarFooter extends ConsumerWidget {
             ),
           ),
           _HeaderAction(
+            icon: Icons.swap_vert_rounded,
+            tooltip: 'Transfers',
+            badge: ref.watch(appControllerProvider).transfers.where((t) => t.active).length,
+            onTap: () => showTransfersDialog(context, ref),
+          ),
+          _HeaderAction(
             icon: Icons.settings_outlined,
             tooltip: 'Settings',
             onTap: () => showSettingsDialog(context, ref),
+          ),
+          _HeaderAction(
+            icon: Icons.tune_rounded,
+            tooltip: 'Preferences (⌘,)',
+            onTap: () => showPreferencesDialog(context, ref),
           ),
         ],
       ),

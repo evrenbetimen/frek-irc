@@ -11,10 +11,17 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:frek_irc/data/database.dart';
 import 'package:frek_irc/data/models.dart';
+import 'package:frek_irc/data/settings.dart';
+import 'package:frek_irc/dcc/dcc_manager.dart';
+import 'package:frek_irc/dcc/dcc_transfer.dart';
 import 'package:frek_irc/irc/client.dart';
 import 'package:frek_irc/irc/events.dart';
 import 'package:frek_irc/irc/formatting.dart';
 import 'package:frek_irc/irc/sasl.dart';
+import 'package:frek_irc/media/link_preview.dart';
+import 'package:frek_irc/media/media_cache.dart';
+import 'package:frek_irc/media/uploader.dart';
+import 'package:frek_irc/notify/notification_service.dart';
 import 'package:frek_irc/script/msl_host.dart';
 import 'package:frek_irc/state/network_script_host.dart';
 import 'package:frek_irc/state/script_service.dart';
@@ -122,6 +129,14 @@ class AppController extends Notifier<AppSnapshot> {
   Timer? _publishTimer;
   Timer? _typingTimer;
   late final ScriptService _scripts;
+  late final NotificationService _notifications;
+  final Map<String, DccManager> _dcc = <String, DccManager>{};
+  final Map<String, Future<LinkPreview?>> _linkInflight = <String, Future<LinkPreview?>>{};
+  final Map<String, LinkPreview?> _linkCache = <String, LinkPreview?>{};
+  AppSettings _settings = const AppSettings();
+  MediaCache? _mediaCache;
+  Uploader? _uploader;
+  int _dccBadge = 0;
   bool _typingSent = false;
   bool _ready = false;
   bool _secureAvailable = true;
@@ -138,6 +153,12 @@ class AppController extends Notifier<AppSnapshot> {
       hostFactory: (networkId) => NetworkScriptHost(this, networkId),
       db: _db,
     );
+    _notifications = NotificationService()
+      ..onOpen = (payload) {
+        final parts = payload.split('|');
+        if (parts.length == 2) unawaited(select(parts[0], parts[1]));
+      }
+      ..attach();
     ref.onDispose(_shutdown);
     Future<void>.microtask(_bootstrap);
     return const AppSnapshot();
@@ -145,6 +166,150 @@ class AppController extends Notifier<AppSnapshot> {
 
   /// The mSL script layer, shared by the Scripts page and every network.
   ScriptService get scriptService => _scripts;
+
+  AppSettings get settings => _settings;
+
+  MediaCache? get mediaCache => _mediaCache;
+
+  Uploader get uploader => _uploader ??= Uploader();
+
+  NotificationService get notifications => _notifications;
+
+  DccManager dccFor(String networkId) {
+    return _dcc.putIfAbsent(networkId, () {
+      final runtime = _networks[networkId];
+      final manager = DccManager(
+        sendCtcp: (target, body) {
+          runtime?.client?.raw('PRIVMSG $target :\x01$body\x01');
+        },
+        localAddress: _localAddress,
+        limits: () => _settings.dccLimits,
+      );
+      manager.addListener(_schedulePublish);
+      return manager;
+    });
+  }
+
+  /// The address peers should dial for a direct DCC connection.
+  String _localAddress() {
+    for (final interfaces in _cachedInterfaces) {
+      for (final address in interfaces.addresses) {
+        if (address.type == InternetAddressType.IPv4 && !address.isLoopback) {
+          return address.address;
+        }
+      }
+    }
+    return '127.0.0.1';
+  }
+
+  List<NetworkInterface> _cachedInterfaces = const <NetworkInterface>[];
+
+  Future<void> refreshLocalAddresses() async {
+    try {
+      _cachedInterfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
+    } catch (_) {
+      _cachedInterfaces = const <NetworkInterface>[];
+    }
+  }
+
+  Future<void> updateSettings(AppSettings next) async {
+    _settings = next;
+    await _db.setSetting('app.settings', next.encode());
+    _publish();
+    unawaited(_syncDockBadge());
+  }
+
+  // ---------------------------------------------------------------------------
+  // DCC
+  // ---------------------------------------------------------------------------
+
+  Future<DccTransfer> sendDccFile(
+    String networkId,
+    String nick,
+    String filePath, {
+    bool reverse = false,
+  }) async {
+    final runtime = _networks[networkId];
+    if (runtime == null) throw const DccException('no such network');
+    final target = nick.trim();
+    if (target.isEmpty) throw const DccException('pick a nick first');
+    final manager = dccFor(networkId);
+    final transfer = await manager.sendFile(target, filePath, reverse: reverse);
+    _publish();
+    return transfer;
+  }
+
+  Future<void> acceptDcc(String networkId, String transferId) async {
+    await dccFor(networkId).accept(transferId);
+    _publish();
+  }
+
+  Future<void> cancelDcc(String networkId, String transferId) async {
+    await dccFor(networkId).cancel(transferId);
+    _publish();
+  }
+
+  DccTransfer? pendingDccOffer(String networkId, String nick, String fileName) {
+    for (final transfer in dccFor(networkId).transfers) {
+      if (transfer.direction != DccDirection.receive) continue;
+      if (transfer.state != DccState.offering) continue;
+      if (transfer.peer.toLowerCase() != nick.toLowerCase()) continue;
+      if (transfer.fileName.toLowerCase() != fileName.split('/').last.toLowerCase()) continue;
+      return transfer;
+    }
+    return null;
+  }
+
+  void clearFinishedDcc() {
+    for (final manager in _dcc.values) {
+      manager.clearFinished();
+    }
+    _publish();
+  }
+
+  List<TransferView> _transferViews() {
+    final views = <TransferView>[];
+    for (final entry in _dcc.entries) {
+      for (final transfer in entry.value.transfers) {
+        views.add(TransferView(
+          networkId: entry.key,
+          id: transfer.id,
+          direction: transfer.direction == DccDirection.send ? 'send' : 'receive',
+          peer: transfer.peer,
+          fileName: transfer.fileName,
+          path: transfer.path,
+          size: transfer.size,
+          transferred: transfer.transferred,
+          state: transfer.state.name,
+          speed: transfer.speed,
+          label: transfer.describeState(),
+          error: transfer.error,
+        ));
+      }
+    }
+    views.sort((a, b) => a.id.compareTo(b.id));
+    return views.reversed.toList(growable: false);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Media
+  // ---------------------------------------------------------------------------
+
+  Future<LinkPreview?> linkPreview(String url) {
+    if (_linkCache.containsKey(url)) return Future<LinkPreview?>.value(_linkCache[url]);
+    return _linkInflight.putIfAbsent(url, () async {
+      final preview = await fetchLinkPreview(url);
+      _linkCache[url] = preview;
+      _linkInflight.remove(url);
+      _publish();
+      return preview;
+    });
+  }
+
+  Future<UploadResult> uploadFile(String path) => uploader.upload(
+        endpoint: _settings.uploadEndpoint,
+        filePath: path,
+      );
 
   NetworkRuntime? networkRuntime(String networkId) => _networks[networkId];
 
@@ -235,6 +400,10 @@ class AppController extends Notifier<AppSnapshot> {
 
   Future<void> _bootstrap() async {
     _secureAvailable = _secrets.available;
+    _settings = AppSettings.decode(await _db.getSetting('app.settings'));
+    await _prepareMediaCache();
+    await refreshLocalAddresses();
+    unawaited(_notifications.requestPermission());
     await _loadScripts();
     final networks = await _db.loadNetworks();
     final channels = await _db.loadChannels();
@@ -268,6 +437,17 @@ class AppController extends Notifier<AppSnapshot> {
       if (runtime.record.autoConnect) {
         unawaited(connectNetwork(runtime.id));
       }
+    }
+  }
+
+  Future<void> _prepareMediaCache() async {
+    try {
+      final support = await getApplicationSupportDirectory();
+      final directory = Directory('${support.path}${Platform.pathSeparator}media-cache');
+      if (!directory.existsSync()) directory.createSync(recursive: true);
+      _mediaCache = MediaCache(directory: directory);
+    } catch (_) {
+      _mediaCache = null;
     }
   }
 
@@ -338,6 +518,8 @@ class AppController extends Notifier<AppSnapshot> {
       searching: _searching,
       nickListVisible: _nickListVisible,
       recentActivity: _recentActivity,
+      transfers: _transferViews(),
+      settings: _settings,
     );
   }
 
@@ -354,6 +536,12 @@ class AppController extends Notifier<AppSnapshot> {
       runtime.client?.dispose();
     }
     _scripts.dispose();
+    for (final manager in _dcc.values) {
+      manager.dispose();
+    }
+    _dcc.clear();
+    _notifications.dispose();
+    _mediaCache?.dispose();
   }
 
   // ---------------------------------------------------------------------------
@@ -550,6 +738,11 @@ class AppController extends Notifier<AppSnapshot> {
             target.members = members;
           }
         }
+      case CtcpEvent():
+        if (event.verb == 'DCC') {
+          dccFor(runtime.id).handleCtcp(event.nick, event.body);
+          _publish();
+        }
       case ServerNoticeEvent():
         final line = ChatMessage(
           networkId: runtime.id,
@@ -660,6 +853,9 @@ class AppController extends Notifier<AppSnapshot> {
     if (chatLike && !message.isSelf && !selected) {
       target.unread++;
       if (_isMentionText(runtime, message.nick, message.text)) target.mentions++;
+    }
+    if (chatLike && !message.isSelf) {
+      _maybeNotify(runtime, target, message);
     }
     if (selected && chatLike && !message.isSelf) {
       unawaited(_db.markRead(
@@ -1001,6 +1197,49 @@ class AppController extends Notifier<AppSnapshot> {
     } catch (error) {
       _scripts.log.add(MslLogLevel.error, 'frek.mrc', 'script failed on ${event.runtimeType}: $error');
     }
+  }
+
+  void _maybeNotify(NetworkRuntime runtime, TargetRuntime target, ChatMessage message) {
+    if (!message.kind.name.startsWith('mess') &&
+        message.kind != MessageKind.message &&
+        message.kind != MessageKind.action &&
+        message.kind != MessageKind.notice) {
+      return;
+    }
+    final selected = _selection != null &&
+        _selection!.networkId == runtime.id &&
+        _selection!.target.toLowerCase() == target.key;
+    final mention = _isMentionText(runtime, message.nick, message.text);
+    final isPrivate = !target.isChannel;
+    if (!_settings.wantsNotification(
+      networkId: runtime.id,
+      isMention: mention,
+      isPrivate: isPrivate,
+    )) {
+      return;
+    }
+    if (selected) return;
+    final title = isPrivate ? '${message.nick} · private message' : '${message.nick} in ${target.name}';
+    final preview = message.text.length > 160 ? '${message.text.substring(0, 160)}…' : message.text;
+    unawaited(_notifications.show(
+      title: title,
+      body: preview,
+      payload: '${runtime.id}|${target.name}',
+    ));
+    unawaited(_syncDockBadge());
+  }
+
+  Future<void> _syncDockBadge() async {
+    var mentions = 0;
+    for (final runtime in _networks.values) {
+      for (final target in runtime.targets.values) {
+        mentions += target.mentions;
+      }
+    }
+    _dccBadge = _dcc.values.fold<int>(0, (sum, manager) => sum + 0);
+    await _notifications.setBadge(
+      _settings.notifyDockBadge ? mentions + _dccBadge : 0,
+    );
   }
 
   void _notifyTyping(NetworkRuntime runtime, TargetRuntime target, bool active) {

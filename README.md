@@ -68,12 +68,14 @@ password goes to the macOS keychain), auto-connect and auto-join channels.
 ## Commands in the composer
 
 `/join /part /hop /msg /query /me /notice /nick /topic /away /quit /raw /whois
-/kick /invite /clear /close /monitor /help`
+/kick /invite /clear /close /monitor /dcc /help`, plus any alias your mSL
+scripts define.
 
 ## Testing
 
 ```sh
-flutter test          # offline suite: parser, CAP, SASL, events, archive, FTS
+flutter test          # offline suite: parser, CAP, SASL, events, archive, FTS,
+                      # mSL, DCC, media, notifications
 flutter analyze
 ```
 
@@ -93,7 +95,40 @@ from `#flutter`, printing the full protocol log.
 - SASL passwords: macOS keychain (falls back to session memory if the keychain
   is unavailable, e.g. an unsigned debug build)
 
-## Out of scope for Phase 1
+## Phase 2 — mSL scripting
 
-Scripting/triggers, DCC and file transfers, image previews, threads, a bot
-framework, mobile polish, CI and packaging.
+`.mrc` scripts run in a sandboxed interpreter: `on` events, aliases, `/if`
+`/while` `/goto`, `/timer`, `/write`, and the identifier set listed in
+[docs/msl-compatibility.md](docs/msl-compatibility.md). Scripts are edited in the
+Scripts page (`</>` in the sidebar or ⌘⇧S), stored in the archive, and every run
+is capped at 200 000 steps, 500 ms, 20 000 loop iterations and 50 outbound
+messages so a runaway script cannot hang the client or flood a channel.
+
+## Phase 3 — transfers, media, notifications
+
+- **DCC** (`lib/dcc/`): active and reverse `DCC SEND`, resume via
+  `DCC RESUME`/`DCC ACCEPT`, progress/speed/ETA in the Transfers panel,
+  sanitised filenames, size and rate guards, writes confined to the download
+  folder. `/dcc send|get|list|close` works in the composer and in scripts.
+- **Media** (`lib/media/`): inline image and video thumbnails from a size-capped
+  disk cache, Open Graph link cards with a timeout and no private-address
+  fetches, and uploads to a configurable https endpoint from the attach button,
+  `⌘⇧V` or a dropped file.
+- **Notifications** (`lib/notify/` + a small Swift bridge): native macOS banners
+  for mentions and private messages, click-to-focus, per-network mute,
+  do-not-disturb and a dock badge. Preferences live behind ⌘, .
+
+See [docs/dcc-media-notifications.md](docs/dcc-media-notifications.md) for the
+handshake details and what could only be verified by hand.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request and on `main`:
+`flutter analyze` and `flutter test` (live suites excluded) on `macos-latest`
+with Flutter 3.38.5, then a debug macOS build that uploads the `.app` as an
+artifact on `main`.
+
+## Out of scope
+
+Message threads, DCC CHAT, scripted dialogs, mobile polish, app-store packaging
+and auto-update.
