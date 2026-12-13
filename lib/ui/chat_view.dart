@@ -8,6 +8,7 @@ import 'package:frek_irc/ui/composer.dart';
 import 'package:frek_irc/ui/message_list.dart';
 import 'package:frek_irc/ui/network_editor.dart';
 import 'package:frek_irc/ui/nick_list.dart';
+import 'package:frek_irc/ui/script_window_view.dart';
 import 'package:frek_irc/ui/thread_pane.dart';
 import 'package:frek_irc/ui/theme.dart';
 
@@ -27,6 +28,12 @@ class ChatView extends ConsumerWidget {
     final myNick =
         network.currentNick.isEmpty ? network.record.nick : network.currentNick;
     final thread = state.thread;
+    final scriptWindow = target.name.startsWith('@')
+        ? ref.read(appControllerProvider.notifier).scriptWindowNamed(target.name)
+        : null;
+    if (scriptWindow != null) {
+      return ScriptWindowView(window: scriptWindow);
+    }
 
     return LayoutBuilder(builder: (context, constraints) {
       final compact = constraints.maxWidth <= 760;

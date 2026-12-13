@@ -21,6 +21,7 @@ class AppSettings {
     this.notifyDockBadge = true,
     this.doNotDisturb = false,
     this.mutedNetworks = const <String>{},
+    this.scriptSockets = false,
   });
 
   final bool mediaPreviews;
@@ -41,6 +42,10 @@ class AppSettings {
   final bool notifyDockBadge;
   final bool doNotDisturb;
   final Set<String> mutedNetworks;
+
+  /// Off by default: scripts may not open network connections until the person
+  /// both flips this and approves the individual script.
+  final bool scriptSockets;
 
   bool get uploadsEnabled => uploadEndpoint.trim().isNotEmpty;
 
@@ -84,6 +89,7 @@ class AppSettings {
     bool? notifyDockBadge,
     bool? doNotDisturb,
     Set<String>? mutedNetworks,
+    bool? scriptSockets,
   }) {
     return AppSettings(
       mediaPreviews: mediaPreviews ?? this.mediaPreviews,
@@ -98,6 +104,7 @@ class AppSettings {
       notifyDockBadge: notifyDockBadge ?? this.notifyDockBadge,
       doNotDisturb: doNotDisturb ?? this.doNotDisturb,
       mutedNetworks: mutedNetworks ?? this.mutedNetworks,
+      scriptSockets: scriptSockets ?? this.scriptSockets,
     );
   }
 
@@ -120,6 +127,7 @@ class AppSettings {
         'notifyDockBadge': notifyDockBadge,
         'doNotDisturb': doNotDisturb,
         'mutedNetworks': mutedNetworks.toList(),
+        'scriptSockets': scriptSockets,
       };
 
   String encode() => jsonEncode(toJson());
@@ -147,6 +155,7 @@ class AppSettings {
         notifyDockBadge: flag('notifyDockBadge', true),
         doNotDisturb: flag('doNotDisturb', false),
         mutedNetworks: muted is List ? muted.whereType<String>().toSet() : const <String>{},
+        scriptSockets: flag('scriptSockets', false),
       );
     } catch (_) {
       return const AppSettings();

@@ -22,7 +22,10 @@ import 'package:frek_irc/media/link_preview.dart';
 import 'package:frek_irc/media/media_cache.dart';
 import 'package:frek_irc/media/uploader.dart';
 import 'package:frek_irc/notify/notification_service.dart';
+import 'package:frek_irc/script/msl_gui.dart';
+import 'package:frek_irc/script/msl_gui_commands.dart';
 import 'package:frek_irc/script/msl_host.dart';
+import 'package:frek_irc/script/msl_sockets.dart';
 import 'package:frek_irc/state/network_script_host.dart';
 import 'package:frek_irc/state/script_service.dart';
 import 'package:frek_irc/state/secure_store.dart';
@@ -140,6 +143,15 @@ class AppController extends Notifier<AppSnapshot> {
   Timer? _focusClearTimer;
   MediaCache? _mediaCache;
   Uploader? _uploader;
+  final Map<String, MslScriptWindow> _scriptWindows = <String, MslScriptWindow>{};
+  final Map<String, String> _scriptWindowNetworks = <String, String>{};
+  final Map<String, MslDialogInstance> _scriptDialogs = <String, MslDialogInstance>{};
+  final Map<String, String> _scriptDialogNetworks = <String, String>{};
+  final Map<String, MslSocketManager> _scriptSocketManagers = <String, MslSocketManager>{};
+  final Map<String, Timer> _dialogWatchdogs = <String, Timer>{};
+  String? _activeScriptWindow;
+  ScriptSocketPrompt? _socketPrompt;
+  Completer<bool>? _socketAnswer;
   int _dccBadge = 0;
   bool _typingSent = false;
   bool _ready = false;
@@ -643,6 +655,13 @@ class AppController extends Notifier<AppSnapshot> {
       replyDraft: _replyDraft,
       thread: _thread,
       focusedMessageId: _focusedMessageId,
+      scriptWindows: _scriptWindows.values.toList(growable: false),
+      scriptDialogs: _scriptDialogs.values.toList(growable: false),
+      activeScriptWindow: _activeScriptWindow,
+      scriptSockets: [
+        for (final manager in _scriptSocketManagers.values) ...manager.sockets,
+      ],
+      socketPrompt: _socketPrompt,
     );
   }
 
@@ -1701,6 +1720,355 @@ class AppController extends Notifier<AppSnapshot> {
   }
 
   int get maxNetworks => 32;
+
+
+  // ---------------------------------------------------------------------------
+  // Script surface: custom windows, dialogs and socket permissions
+  // ---------------------------------------------------------------------------
+
+  static String _windowKey(String name) =>
+      name.startsWith('@') ? name.toLowerCase() : '@${name.toLowerCase()}';
+
+  List<MslScriptWindow> get scriptWindows => _scriptWindows.values.toList(growable: false);
+
+  MslScriptWindow? scriptWindowNamed(String name) => _scriptWindows[_windowKey(name)];
+
+  MslScriptWindow scriptWindowCreate({
+    required String name,
+    MslWindowKind kind = MslWindowKind.listbox,
+    String? title,
+    bool hidden = false,
+    bool minimized = false,
+    String? associated,
+    int? x,
+    int? y,
+    int? w,
+    int? h,
+    String scriptId = '',
+    String scriptName = 'script',
+    String networkId = '',
+  }) {
+    final key = _windowKey(name);
+    final existing = _scriptWindows[key];
+    if (existing != null) {
+      existing.kind = kind;
+      if (title != null && title.isNotEmpty) existing.title = title;
+      existing.hidden = hidden;
+      existing.minimized = minimized;
+      if (associated != null) existing.associated = associated;
+      existing.x = x ?? existing.x;
+      existing.y = y ?? existing.y;
+      existing.w = w ?? existing.w;
+      existing.h = h ?? existing.h;
+      _publish();
+      return existing;
+    }
+    final window = MslScriptWindow(
+      name: key,
+      kind: kind,
+      title: title ?? key,
+      hidden: hidden,
+      minimized: minimized,
+      associated: associated,
+      x: x ?? 80,
+      y: y ?? 80,
+      w: w ?? 460,
+      h: h ?? 320,
+      scriptId: scriptId,
+      scriptName: scriptName,
+    );
+    _scriptWindows[key] = window;
+    _scriptWindowNetworks[key] = networkId;
+    _publish();
+    return window;
+  }
+
+  void scriptWindowMutated(MslScriptWindow window) => _schedulePublish();
+
+  void scriptWindowClose(String name) {
+    final key = _windowKey(name);
+    if (_scriptWindows.remove(key) == null) return;
+    _scriptWindowNetworks.remove(key);
+    if (_activeScriptWindow == key) _activeScriptWindow = null;
+    final selection = _selection;
+    if (selection != null && selection.target.toLowerCase() == key) {
+      final network = _networks[selection.networkId];
+      if (network != null && network.order.isNotEmpty) {
+        final first = network.targets[network.order.first];
+        if (first != null) unawaited(select(network.id, first.name));
+      }
+    }
+    _publish();
+  }
+
+  String? get activeScriptWindowName => _activeScriptWindow;
+
+  Future<void> scriptWindowActivate(String name) async {
+    final key = _windowKey(name);
+    final window = _scriptWindows[key];
+    if (window == null) return;
+    window.hidden = false;
+    window.minimized = false;
+    _activeScriptWindow = key;
+    final networkId = _scriptWindowNetworks[key] ??
+        _selection?.networkId ??
+        (_networks.keys.isEmpty ? null : _networks.keys.first);
+    if (networkId != null) await select(networkId, key);
+    _publish();
+  }
+
+  void scriptWindowSelect(String name, int index) {
+    final window = _scriptWindows[_windowKey(name)];
+    if (window == null) return;
+    window.selected = index;
+    _publish();
+  }
+
+  void scriptWindowEditText(String name, String text) {
+    final window = _scriptWindows[_windowKey(name)];
+    if (window == null) return;
+    window.editText = text;
+  }
+
+  /// An editbox line: fires `on INPUT:@win:*` so the script decides what to do,
+  /// then clears the box, which is what mIRC's custom editbox does.
+  void scriptWindowSubmit(String name, String text) {
+    final key = _windowKey(name);
+    final window = _scriptWindows[key];
+    if (window == null) return;
+    window.editText = '';
+    final networkId = _scriptWindowNetworks[key] ??
+        _selection?.networkId ??
+        (_networks.keys.isEmpty ? null : _networks.keys.first);
+    _publish();
+    if (networkId == null) return;
+    _scripts.runtimeFor(networkId).dispatch(MslEvent(
+          name: 'INPUT',
+          nick: _networks[networkId]?.currentNick ?? '',
+          text: text,
+          channel: key,
+          target: key,
+        ));
+  }
+
+  void setActiveScriptWindow(String? name) {
+    _activeScriptWindow = name == null ? null : _windowKey(name);
+    _publish();
+  }
+
+  List<String> get scriptDialogTables => [
+        for (final script in _scripts.scripts)
+          for (final dialog in script.dialogs) dialog.name,
+      ];
+
+  bool scriptHasDialogTable(String table) {
+    final wanted = table.toLowerCase();
+    for (final script in _scripts.scripts) {
+      for (final dialog in script.dialogs) {
+        if (dialog.name.toLowerCase() == wanted) return true;
+      }
+    }
+    return false;
+  }
+
+  MslDialogInstance? scriptDialogNamed(String name) => _scriptDialogs[name.toLowerCase()];
+
+  List<MslDialogInstance> get openScriptDialogs => _scriptDialogs.values.toList(growable: false);
+
+  MslDialogInstance? scriptDialogOpen({
+    required String table,
+    String? asName,
+    bool modal = false,
+    String scriptId = '',
+    String scriptName = 'script',
+    String networkId = '',
+  }) {
+    final wanted = table.toLowerCase();
+    MslDialogLayout? layout;
+    for (final script in _scripts.scripts) {
+      for (final dialog in script.dialogs) {
+        if (dialog.name.toLowerCase() == wanted) layout = dialog;
+      }
+    }
+    if (layout == null) return null;
+    final name = (asName == null || asName.isEmpty) ? layout.name : asName;
+    final key = name.toLowerCase();
+    final existing = _scriptDialogs[key];
+    if (existing != null) {
+      existing.activeId = 0;
+      if (layout.title.isNotEmpty) existing.layout.title = layout.title;
+      _publish();
+      return existing;
+    }
+    final instance = MslDialogInstance(
+      layout: layout.copyFor(name),
+      modal: modal,
+      openedAt: DateTime.now(),
+    );
+    _scriptDialogs[key] = instance;
+    _scriptDialogNetworks[key] = networkId;
+    if (modal) {
+      // A modal dialog never blocks the interpreter, but it may not sit on
+      // screen forever either: after two minutes it is dismissed.
+      _dialogWatchdogs[key] = Timer(const Duration(minutes: 2), () {
+        if (_scriptDialogs.containsKey(key)) {
+          _scripts.log.add(
+            MslLogLevel.warning,
+            scriptName,
+            'modal dialog "$name" closed after 120s without an answer',
+          );
+          scriptDialogClose(name);
+        }
+      });
+    }
+    _publish();
+    _dispatchDialogEvent(name, 'init', null);
+    return instance;
+  }
+
+  void scriptDialogMutated(MslDialogInstance dialog) => _schedulePublish();
+
+  void scriptDialogClose(String name) {
+    final key = name.toLowerCase();
+    _dialogWatchdogs.remove(key)?.cancel();
+    final instance = _scriptDialogs.remove(key);
+    if (instance == null) return;
+    _dispatchDialogEvent(instance.name, 'close', null);
+    _scriptDialogNetworks.remove(key);
+    _publish();
+  }
+
+  /// Called by the dialog widget when the person clicks, edits or closes.
+  void scriptDialogEvent(String name, String subEvent, {int? id, String? text}) {
+    final instance = _scriptDialogs[name.toLowerCase()];
+    if (instance == null) return;
+    if (id != null) {
+      instance.activeId = id;
+      final control = instance.control(id);
+      if (control != null && text != null) {
+        control.value = text;
+        if (control.kind == MslControlKind.edit ||
+            control.kind == MslControlKind.editMultiline ||
+            control.kind == MslControlKind.combo) {
+          control.text = text;
+        }
+        if (control.kind == MslControlKind.check || control.kind == MslControlKind.radio) {
+          control.checked = text == '1' || text.toLowerCase() == 'true';
+          if (control.kind == MslControlKind.radio && control.checked) {
+            for (final other in instance.controls) {
+              if (other.kind == MslControlKind.radio) other.checked = false;
+            }
+            control.checked = true;
+          }
+        }
+        if (control.isList && text.isNotEmpty) {
+          final index = control.items.indexOf(text);
+          if (index >= 0) control.selected = index;
+        }
+      }
+    }
+    _schedulePublish();
+    _dispatchDialogEvent(instance.name, subEvent, id);
+  }
+
+  void _dispatchDialogEvent(String dialogName, String subEvent, int? id) {
+    final networkId = _scriptDialogNetworks[dialogName.toLowerCase()] ??
+        _selection?.networkId ??
+        (_networks.keys.isEmpty ? null : _networks.keys.first);
+    if (networkId == null) return;
+    _scripts.runtimeFor(networkId).dispatch(MslEvent(
+          name: 'DIALOG',
+          nick: dialogName,
+          text: subEvent,
+          channel: dialogName,
+          target: dialogName,
+          fields: <String, String>{'id': id == null ? '' : '$id'},
+        ));
+  }
+
+  /// Dispatches an event the surface raised (a socket firing, a dialog click).
+  void dispatchScriptEvent(String networkId, MslEvent event) {
+    _scripts.runtimeFor(networkId).dispatch(event);
+  }
+
+  bool get scriptSocketsEnabled => _settings.scriptSockets;
+
+  /// Candidates an `on TABCOMPLETE` handler returned, or an empty list.
+  List<String> scriptTabCompletions(String networkId, String word, String target) {
+    final value = _scripts.runtimeFor(networkId).tabComplete(MslEvent(
+          name: 'TABCOMPLETE',
+          nick: '',
+          text: word,
+          channel: target,
+          target: target,
+        ));
+    if (value == null) return const <String>[];
+    return MslGuiCommands.parseCompletionList(value);
+  }
+
+  void scriptSocketsChanged() => _publish();
+
+  /// Called by each network host so Preferences can list and kill sockets.
+  void registerScriptSockets(String networkId, MslSocketManager manager) {
+    _scriptSocketManagers[networkId] = manager;
+  }
+
+  List<MslSocketInfo> get openScriptSockets => [
+        for (final manager in _scriptSocketManagers.values) ...manager.sockets,
+      ];
+
+  void closeScriptSocket(String name) {
+    for (final manager in _scriptSocketManagers.values) {
+      if (manager.info(name) != null) manager.close(name, scriptName: 'preferences');
+    }
+    _publish();
+  }
+
+  void closeAllScriptSockets() {
+    for (final manager in _scriptSocketManagers.values) {
+      manager.closeAll();
+    }
+    _publish();
+  }
+
+  /// Revokes every per-script grant so the next socket asks again.
+  void resetScriptSocketPermissions() {
+    for (final manager in _scriptSocketManagers.values) {
+      manager.resetPermissions();
+    }
+  }
+
+  /// Asks the person once per script. Denies on timeout, so a script can never
+  /// hold the app hostage waiting for an answer.
+  Future<bool> requestScriptSocketPermission({
+    required String scriptName,
+    required String networkId,
+    required String purpose,
+  }) async {
+    if (_socketAnswer != null) return false;
+    final completer = Completer<bool>();
+    _socketAnswer = completer;
+    _socketPrompt = ScriptSocketPrompt(
+      scriptName: scriptName,
+      networkId: networkId,
+      purpose: purpose,
+    );
+    _publish();
+    final answer = await completer.future.timeout(
+      const Duration(seconds: 120),
+      onTimeout: () => false,
+    );
+    _socketPrompt = null;
+    _socketAnswer = null;
+    _publish();
+    return answer;
+  }
+
+  void answerScriptSocketPrompt(bool allowed) {
+    final completer = _socketAnswer;
+    if (completer == null || completer.isCompleted) return;
+    completer.complete(allowed);
+  }
 
   static int get randomId => Random().nextInt(1 << 32);
 }

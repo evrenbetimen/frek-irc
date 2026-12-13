@@ -1,12 +1,14 @@
 /// Parses mIRC script files (`.mrc`) into events and aliases.
 ///
 /// Supported: `on <level>:<event>:<match>:<matchchan>:<body>`, `alias name {…}`
-/// and `alias name …`, block bodies with `{ }`, `|` command separators, `;`
-/// comments and multi-line constructs. `menu`, `dialog`, `ctcp` and `raw`
-/// sections are recognised and skipped, which the compatibility document notes.
+/// and `alias name …`, `dialog name { … }` tables, block bodies with `{ }`, `|`
+/// command separators, `;` comments and multi-line constructs. `menu`, `ctcp`
+/// and `raw` sections are recognised and skipped, which the compatibility
+/// document notes.
 library;
 
 import 'msl_ast.dart';
+import 'msl_gui.dart';
 
 class MslParser {
   MslParser({required this.scriptId, required this.scriptName});
@@ -16,13 +18,18 @@ class MslParser {
 
   final List<MslEventDef> _events = <MslEventDef>[];
   final List<MslAliasDef> _aliases = <MslAliasDef>[];
+  final List<MslDialogLayout> _dialogs = <MslDialogLayout>[];
   final List<MslParseIssue> _issues = <MslParseIssue>[];
 
-  ({List<MslEventDef> events, List<MslAliasDef> aliases, List<MslParseIssue> issues}) parse(
-    String source,
-  ) {
+  ({
+    List<MslEventDef> events,
+    List<MslAliasDef> aliases,
+    List<MslDialogLayout> dialogs,
+    List<MslParseIssue> issues,
+  }) parse(String source) {
     _events.clear();
     _aliases.clear();
+    _dialogs.clear();
     _issues.clear();
 
     // Join continuation lines: a trailing `,` or `\` continues the statement.
@@ -70,8 +77,11 @@ class MslParser {
         index = _parseAlias(lines, index);
         continue;
       }
+      if (lower.startsWith('dialog ')) {
+        index = _parseDialog(lines, index);
+        continue;
+      }
       if (lower.startsWith('menu ') ||
-          lower.startsWith('dialog ') ||
           lower.startsWith('ctcp ') ||
           lower.startsWith('raw ') ||
           lower.startsWith('dde ') ||
@@ -97,7 +107,7 @@ class MslParser {
       index = body.next;
     }
 
-    return (events: _events, aliases: _aliases, issues: _issues);
+    return (events: _events, aliases: _aliases, dialogs: _dialogs, issues: _issues);
   }
 
   bool _continues(String line) {
@@ -159,7 +169,9 @@ class MslParser {
     final event = header.substring(first + 1, second).trim().toUpperCase();
     final fieldCount = _textEvents.contains(event)
         ? 2
-        : (_channelEvents.contains(event) ? 1 : 0);
+        : (_dialogEvents.contains(event)
+            ? 3
+            : (_channelEvents.contains(event) || _socketEvents.contains(event) ? 1 : 0));
     final fields = <String>[];
     var cursor = second + 1;
     var missing = false;
@@ -184,6 +196,17 @@ class MslParser {
     }
     if (missing && fields.isEmpty) return null;
     String field(int index) => index < fields.length ? fields[index] : '*';
+    if (_dialogEvents.contains(event)) {
+      // `on *:DIALOG:<name>:<event>:*` — the dialog name gates the event and the
+      // sub-event is the matchtext.
+      return (
+        level: level,
+        event: event,
+        match: field(1),
+        matchChannel: field(0),
+        body: rest,
+      );
+    }
     return (
       level: level,
       event: event,
@@ -199,7 +222,21 @@ class MslParser {
     'NOTICE',
     'SNOTICE',
     'INPUT',
+    'TABCOMPLETE',
   };
+
+  /// `on *:SOCKOPEN:name:` — one field naming the socket.
+  static const Set<String> _socketEvents = <String>{
+    'SOCKOPEN',
+    'SOCKREAD',
+    'SOCKWRITE',
+    'SOCKCLOSE',
+    'SOCKLISTEN',
+  };
+
+  /// `on *:DIALOG:name:sclick:` — dialog name, then the sub-event, then the
+  /// matchtext every dialog event carries (`*`).
+  static const Set<String> _dialogEvents = <String>{'DIALOG'};
 
   /// Events whose single header field is the channel (or nick) they target.
   static const Set<String> _channelEvents = <String>{
@@ -220,6 +257,187 @@ class MslParser {
     'SERVERMODE',
     'USERMODE',
   };
+
+  /// `dialog <table> { title "…"; size 240 120; text "…", 1, 8 8 150 12 }`
+  int _parseDialog(List<_SourceLine> lines, int index) {
+    final line = lines[index];
+    var rest = line.text.trim().substring('dialog'.length).trim();
+    final braceAt = rest.indexOf('{');
+    final name = (braceAt < 0 ? rest : rest.substring(0, braceAt)).trim();
+    if (name.isEmpty) {
+      _issues.add(MslParseIssue(line: line.line, message: 'dialog without a table name'));
+      return index + 1;
+    }
+    final layout = MslDialogLayout(
+      name: name,
+      scriptId: scriptId,
+      scriptName: scriptName,
+    );
+    final body = <String>[];
+    if (braceAt >= 0) {
+      final inline = rest.substring(braceAt + 1).trim();
+      if (inline.endsWith('}')) {
+        final inner = inline.substring(0, inline.length - 1).trim();
+        if (inner.isNotEmpty) body.add(inner);
+        _dialogs.add(_finishDialog(layout, body, line.line));
+        return index + 1;
+      }
+      if (inline.isNotEmpty) body.add(inline);
+    }
+    var cursor = index + 1;
+    while (cursor < lines.length) {
+      final text = lines[cursor].text.trim();
+      cursor++;
+      if (text == '}') break;
+      if (text.endsWith('}') && !text.startsWith('"')) {
+        final trimmed = text.substring(0, text.length - 1).trim();
+        if (trimmed.isNotEmpty) body.add(trimmed);
+        break;
+      }
+      if (text.isNotEmpty) body.add(text);
+    }
+    _dialogs.add(_finishDialog(layout, body, line.line));
+    return cursor;
+  }
+
+  MslDialogLayout _finishDialog(MslDialogLayout layout, List<String> body, int line) {
+    String? issue;
+    for (final raw in body) {
+      // Controls may share a line; a semicolon separates them the way mIRC's
+      // editor writes them.
+      for (final part in raw.split(';')) {
+        final text = part.trim();
+        if (text.isEmpty) continue;
+        final lower = text.toLowerCase();
+        final control = _parseDialogControl(text, layout);
+        if (control != null) {
+          layout.controls.add(control);
+          continue;
+        }
+        if (lower.startsWith('title ')) {
+          layout.title = _unquote(text.substring(6).trim());
+        } else if (lower.startsWith('size ')) {
+          final numbers = RegExp(r'-?\d+')
+              .allMatches(text.substring(5))
+              .map((match) => int.parse(match.group(0)!))
+              .toList();
+          if (numbers.length >= 2) {
+            layout.width = numbers[0];
+            layout.height = numbers[1];
+          }
+        } else if (lower.startsWith('option ') ||
+            lower.startsWith('menu ') ||
+            lower == '}') {
+          // Options (dbu/pixels) and menus have no analogue in the panel.
+        } else {
+          issue ??= 'unsupported dialog line: $text';
+        }
+      }
+    }
+    if (issue == null) return layout;
+    _issues.add(MslParseIssue(line: line, message: issue));
+    return MslDialogLayout(
+      name: layout.name,
+      title: layout.title,
+      width: layout.width,
+      height: layout.height,
+      scriptId: layout.scriptId,
+      scriptName: layout.scriptName,
+      issue: issue,
+    )..controls.addAll(layout.controls);
+  }
+
+  /// `<kind> ["text"], [id], x y w h [,styles]` — the id is optional on lists.
+  MslDialogControl? _parseDialogControl(String text, MslDialogLayout layout) {
+    final segments = _splitCommas(text);
+    if (segments.isEmpty) return null;
+    final head = segments.first.trim();
+    final space = head.indexOf(RegExp(r'[\s]'));
+    final keyword = (space < 0 ? head : head.substring(0, space)).toLowerCase();
+    final kind = mslControlKind(keyword);
+    if (kind == null) return null;
+    var caption = '';
+    var id = -1;
+    final tail = space < 0 ? '' : head.substring(space + 1).trim();
+    if (tail.startsWith('"')) {
+      caption = _unquote(tail);
+    } else if (tail.isNotEmpty) {
+      id = int.tryParse(tail) ?? -1;
+    }
+    var cursor = 1;
+    int? geometrySegment;
+    final styles = <String>[];
+    while (cursor < segments.length) {
+      final segment = segments[cursor].trim();
+      cursor++;
+      if (segment.isEmpty) continue;
+      final number = int.tryParse(segment);
+      final numbers = RegExp(r'-?\d+').allMatches(segment).length;
+      if (id < 0 && number != null) {
+        id = number;
+        continue;
+      }
+      if (geometrySegment == null && numbers >= 4 && !segment.contains('"')) {
+        geometrySegment = cursor - 1;
+        continue;
+      }
+      styles.add(segment);
+    }
+    id = id < 0 ? layout.controls.length + 1 : id;
+    var x = 8;
+    var y = 8 + layout.controls.length * 20;
+    var w = 120;
+    var h = 14;
+    if (geometrySegment != null) {
+      final numbers = RegExp(r'-?\d+')
+          .allMatches(segments[geometrySegment])
+          .map((match) => int.parse(match.group(0)!))
+          .toList();
+      x = numbers[0];
+      y = numbers[1];
+      w = numbers[2];
+      h = numbers[3];
+    }
+    return MslDialogControl(
+      id: id,
+      kind: kind,
+      text: caption,
+      x: x,
+      y: y,
+      w: w,
+      h: h,
+      styles: styles.join(','),
+      // mIRC treats an edit's caption as its initial contents.
+      value: caption,
+    );
+  }
+
+  static List<String> _splitCommas(String text) {
+    final out = <String>[];
+    final buffer = StringBuffer();
+    var quote = false;
+    for (var i = 0; i < text.length; i++) {
+      final char = text[i];
+      if (char == '"') quote = !quote;
+      if (char == ',' && !quote) {
+        out.add(buffer.toString());
+        buffer.clear();
+        continue;
+      }
+      buffer.write(char);
+    }
+    out.add(buffer.toString());
+    return out;
+  }
+
+  static String _unquote(String text) {
+    var value = text.trim();
+    final start = value.indexOf('"');
+    if (start < 0) return value;
+    final end = value.indexOf('"', start + 1);
+    if (end < 0) return value.substring(start + 1);
+    return value.substring(start + 1, end);
+  }
 
   int _parseAlias(List<_SourceLine> lines, int index) {
     final line = lines[index];

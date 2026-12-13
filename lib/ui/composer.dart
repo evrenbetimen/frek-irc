@@ -269,10 +269,24 @@ class _ComposerState extends ConsumerState<Composer> {
     final match = RegExp(r'([A-Za-z0-9_\[\]\\`^{}|\-]+)$').firstMatch(before);
     if (match == null) return;
     final prefix = match.group(1)!.toLowerCase();
-    final candidates = widget.target.members
-        .map((member) => member.nick)
-        .where((nick) => nick.toLowerCase().startsWith(prefix))
-        .toList();
+    // A script's `on TABCOMPLETE` wins when it returns anything; otherwise the
+    // built-in list is nicks in the channel plus the channels we are on.
+    final scripted = ref.read(appControllerProvider.notifier).scriptTabCompletions(
+          widget.network.record.id,
+          match.group(1)!,
+          widget.target.name,
+        );
+    final candidates = <String>[
+      if (scripted.isNotEmpty)
+        ...scripted
+      else ...[
+        ...widget.target.members.map((member) => member.nick),
+        for (final network in ref.read(appControllerProvider).networks)
+          for (final target in network.targets)
+            if (target.isChannel) target.name,
+      ],
+    ].where((candidate) => candidate.toLowerCase().startsWith(prefix)).toSet().toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     if (candidates.isEmpty) return;
     final completion = candidates.first;
     final startsWithPrefix = before.trimLeft().isEmpty;

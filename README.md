@@ -147,6 +147,30 @@ handshake details and what could only be verified by hand.
   test, package an unsigned DMG, write `update.json` and publish both to the
   GitHub Release. See [docs/releasing.md](docs/releasing.md).
 
+## Phase 5 — the scriptable surface
+
+- **Custom windows** (`/window`, `/aline` `/iline` `/rline` `/dline` `/sline`,
+  `/echo @win`): `-l` listboxes and `-e` editboxes rendered as panels in the
+  workspace, listed under *Script windows* in the sidebar. An editbox submission
+  fires `on INPUT:@win`, and `$window()` exposes title, geometry, line count,
+  selection and edit contents.
+- **Dialogs**: `dialog name { … }` blocks parse into real controls (text, edit,
+  multiline edit, button, check, radio, list, combo, box, tab, icon, link,
+  progress), `/dialog -l|-m|-d|-t|-c` loads and shows them, `did` drives them, and
+  `$dialog`/`$did`/`$didname` read them back. `on *:DIALOG:name:sclick|edit|init|close`
+  fires with the control id in `$1`. A modal dialog cannot be dismissed by
+  clicking outside it and is force-closed after two minutes, so a script can
+  never pin the app.
+- **Sockets**: `/sockopen -e`, `/sockwrite [-n]`, `/sockread`, `/sockclose`,
+  `/socklisten`, `/sockaccept` with `on SOCKOPEN|SOCKREAD|SOCKWRITE|SOCKCLOSE|SOCKLISTEN`.
+  Off by default behind *Preferences › Scripts*, asked once per script per
+  session, with a live list of open sockets and a kill switch. TCP only, and
+  listeners bind loopback.
+- **ONTAB**: `on TABCOMPLETE` can replace the composer's completion list; the
+  built-in list is channel members plus the channels you are on.
+
+`docs/msl-compatibility.md` carries the per-command, per-identifier status.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on `main`:

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frek_irc/data/models.dart';
 import 'package:frek_irc/irc/events.dart';
 import 'package:frek_irc/app_info.dart';
+import 'package:frek_irc/script/msl_gui.dart';
 import 'package:frek_irc/state/app_controller.dart';
 import 'package:frek_irc/ui/about_dialog.dart';
 import 'package:frek_irc/ui/network_editor.dart';
@@ -83,11 +84,118 @@ class Sidebar extends ConsumerWidget {
                           network: network,
                           selection: state.selection,
                         ),
+                      if (state.scriptWindows.where((window) => !window.hidden).isNotEmpty)
+                        _ScriptWindowSection(state: state),
                     ],
                   ),
           ),
           _SidebarFooter(state: state),
         ],
+      ),
+    );
+  }
+}
+
+/// The custom windows scripts opened with `/window`, kept apart from channels so
+/// they never look like something you can part.
+class _ScriptWindowSection extends ConsumerWidget {
+  const _ScriptWindowSection({required this.state});
+
+  final AppSnapshot state;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final controller = ref.read(appControllerProvider.notifier);
+    final windows = state.scriptWindows.where((window) => !window.hidden).toList()
+      ..sort((a, b) => a.name.compareTo(b.name));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 10),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 10, 6),
+          child: Row(
+            children: [
+              const Icon(Icons.widgets_outlined, size: 11, color: FrekColors.textTertiary),
+              const SizedBox(width: 6),
+              Text('SCRIPT WINDOWS', style: FrekText.sectionLabel.copyWith(fontSize: 9.5)),
+            ],
+          ),
+        ),
+        for (final window in windows)
+          _ScriptWindowRow(
+            window: window,
+            selected: state.selection?.target.toLowerCase() == window.name.toLowerCase(),
+            onTap: () => controller.scriptWindowActivate(window.name),
+            onClose: () => controller.scriptWindowClose(window.name),
+          ),
+      ],
+    );
+  }
+}
+
+class _ScriptWindowRow extends StatelessWidget {
+  const _ScriptWindowRow({
+    required this.window,
+    required this.selected,
+    required this.onTap,
+    required this.onClose,
+  });
+
+  final MslScriptWindow window;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? FrekColors.surfaceHigh : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 5, 4, 5),
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                color: selected ? FrekColors.accent : Colors.transparent,
+                width: 2,
+              ),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                window.isEditbox ? Icons.edit_note_rounded : Icons.list_alt_rounded,
+                size: 13,
+                color: selected ? FrekColors.accent : FrekColors.textTertiary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  window.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: FrekText.mono.copyWith(
+                    fontSize: 11.5,
+                    color: selected ? FrekColors.text : FrekColors.textSecondary,
+                  ),
+                ),
+              ),
+              if (window.lineCount > 0)
+                Text('${window.lineCount}', style: FrekText.faint.copyWith(fontSize: 9.5)),
+              IconButton(
+                tooltip: 'Close ${window.name}',
+                onPressed: onClose,
+                icon: const Icon(Icons.close_rounded, size: 12),
+                color: FrekColors.textTertiary,
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

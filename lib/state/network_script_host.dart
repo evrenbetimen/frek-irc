@@ -4,12 +4,14 @@ library;
 import 'dart:async';
 
 import 'package:frek_irc/data/models.dart';
+import 'package:frek_irc/script/msl_gui.dart';
 import 'package:frek_irc/script/msl_host.dart';
+import 'package:frek_irc/script/msl_sockets.dart';
 import 'package:frek_irc/state/app_controller.dart';
 
 /// A sandboxed view of one network: identifiers read the controller's state and
 /// every action goes out through that network's client.
-class NetworkScriptHost implements MslHost {
+class NetworkScriptHost extends MslHost {
   NetworkScriptHost(this.controller, this.networkId);
 
   final AppController controller;
@@ -293,4 +295,124 @@ class NetworkScriptHost implements MslHost {
   @override
   void debug(String script, String message) =>
       controller.scriptService.log.add(MslLogLevel.trace, script, message);
+
+  // ---------------------------------------------------------------------------
+  // Custom windows: the controller owns them so the workspace can render them.
+  // ---------------------------------------------------------------------------
+
+  @override
+  List<MslScriptWindow> scriptWindows() => controller.scriptWindows;
+
+  @override
+  MslScriptWindow? scriptWindow(String name) => controller.scriptWindowNamed(name);
+
+  @override
+  MslScriptWindow? createScriptWindow({
+    required String name,
+    required MslWindowKind kind,
+    String? title,
+    bool hidden = false,
+    bool minimized = false,
+    String? associated,
+    int? x,
+    int? y,
+    int? w,
+    int? h,
+    String scriptId = '',
+    String scriptName = 'script',
+  }) =>
+      controller.scriptWindowCreate(
+        name: name,
+        kind: kind,
+        title: title,
+        hidden: hidden,
+        minimized: minimized,
+        associated: associated,
+        x: x,
+        y: y,
+        w: w,
+        h: h,
+        scriptId: scriptId,
+        scriptName: scriptName,
+        networkId: networkId,
+      );
+
+  @override
+  void scriptWindowChanged(MslScriptWindow window) => controller.scriptWindowMutated(window);
+
+  @override
+  void closeScriptWindow(String name) => controller.scriptWindowClose(name);
+
+  @override
+  String? get activeScriptWindow => controller.activeScriptWindowName;
+
+  @override
+  void activateScriptWindow(String name) => unawaited(controller.scriptWindowActivate(name));
+
+  // ---------------------------------------------------------------------------
+  // Dialogs
+  // ---------------------------------------------------------------------------
+
+  @override
+  bool loadDialogTable(String table) => controller.scriptHasDialogTable(table);
+
+  @override
+  List<String> dialogTables() => controller.scriptDialogTables;
+
+  @override
+  List<MslDialogInstance> openDialogs() => controller.openScriptDialogs;
+
+  @override
+  MslDialogInstance? openDialogInstance(String name) => controller.scriptDialogNamed(name);
+
+  @override
+  MslDialogInstance? showDialogInstance({
+    required String table,
+    String? asName,
+    bool modal = false,
+    String scriptId = '',
+    String scriptName = 'script',
+  }) =>
+      controller.scriptDialogOpen(
+        table: table,
+        asName: asName,
+        modal: modal,
+        scriptId: scriptId,
+        scriptName: scriptName,
+        networkId: networkId,
+      );
+
+  @override
+  void dialogChanged(MslDialogInstance dialog) => controller.scriptDialogMutated(dialog);
+
+  @override
+  void closeDialogInstance(String name) => controller.scriptDialogClose(name);
+
+  // ---------------------------------------------------------------------------
+  // Script sockets
+  // ---------------------------------------------------------------------------
+
+  MslSocketManager? _sockets;
+
+  @override
+  MslSocketManager get scriptSockets => _sockets ??= _createSocketManager();
+
+  MslSocketManager _createSocketManager() {
+    final manager = MslSocketManager(
+      allowed: () => controller.scriptSocketsEnabled,
+      authorize: (scriptName) async {
+        final granted = await controller.requestScriptSocketPermission(
+          scriptName: scriptName,
+          networkId: networkId,
+          purpose: 'open network connections',
+        );
+        return granted;
+      },
+      dispatch: (event) => controller.dispatchScriptEvent(networkId, event),
+      log: (level, script, message) => controller.scriptService.log.add(level, script, message),
+      onChanged: controller.scriptSocketsChanged,
+    );
+    controller.registerScriptSockets(networkId, manager);
+    return manager;
+  }
 }
